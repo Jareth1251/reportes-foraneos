@@ -26,7 +26,7 @@ const {
   initLoad, handleSearch, openBreakdown, handleSendToErp, toggleSelect, toggleSelectAll,
   handleSendSelected, handleSendAll, handleLoadAllQad, handleValidateSession,
   handleDeleteCount, handleRequestRecount, handleMarkDone, loadPendingRecounts,
-  exportHistoryCsv, loadHistory,
+  exportHistoryExcel, loadHistory,
 } = useInventoryLookup(user)
 
 function goHistorial() {
@@ -219,7 +219,7 @@ onMounted(() => {
       @update:hist-from="onHistFromChange"
       @update:hist-to="onHistToChange"
       @refresh="loadHistory"
-      @export="exportHistoryCsv"
+      @export="exportHistoryExcel"
     />
   </div>
 </template>
