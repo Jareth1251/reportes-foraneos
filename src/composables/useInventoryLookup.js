@@ -1,7 +1,8 @@
 import { ref, computed, watch } from 'vue'
 import Swal from 'sweetalert2'
 import * as inventoryApi from '@/services/inventoryLookup'
-import { toInt, siteLabel, rowKey, fmtDate, histAmount } from '@/utils/inventoryLookupHelpers'
+import { exportHistoryXlsx } from '@/utils/historialQadExcel'
+import { toInt, siteLabel, rowKey } from '@/utils/inventoryLookupHelpers'
 
 const PAGE_SIZE = 200
 
@@ -770,33 +771,13 @@ export function useInventoryLookup(user) {
     sendingAll.value = false
   }
 
-  function exportHistoryCsv() {
+  async function exportHistoryExcel() {
     if (!histRows.value.length) return
-    const cols = ['Hora', 'product_id', 'Artículo', 'Marca', 'Color', 'Talla', 'Contado', 'QAD antes', 'Diferencia', 'Movimiento', 'QAD final', 'Costo unitario', 'Monto', 'Usuario', 'Estado']
-    const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`
-    const lines = [
-      cols.map(esc).join(','),
-      ...histRows.value.map((h) => [
-        fmtDate(h.sent_at), h.product_id, h.article || '', h.brand_name || '',
-        h.color_label || '', h.size_label || '', toInt(h.counted_qty),
-        h.qad_qty != null ? toInt(h.qad_qty) : '',
-        h.difference != null ? Math.abs(toInt(h.difference)) : '',
-        toInt(h.difference) < 0 ? 'Salida' : toInt(h.difference) > 0 ? 'Entrada' : '',
-        String(h.api_status || '').toUpperCase() === 'OK' ? toInt(h.counted_qty) : '',
-        h.unit_cost != null ? Number(h.unit_cost).toFixed(2) : '',
-        histAmount(h) != null ? Math.abs(histAmount(h)).toFixed(2) : '',
-        h.user_name || h.user_id || '', h.api_status || '',
-      ].map(esc).join(',')),
-    ]
-    const bom = '﻿'
-    const blob = new Blob([bom + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    const range = histFrom.value === histTo.value ? histFrom.value : `${histFrom.value}_a_${histTo.value}`
-    a.download = `historial-qad-${range}-${site.value}.csv`
-    a.click()
-    URL.revokeObjectURL(url)
+    try {
+      await exportHistoryXlsx(histRows.value, { site: site.value, from: histFrom.value, to: histTo.value })
+    } catch (e) {
+      histError.value = `No se pudo generar el Excel: ${e?.message || e}`
+    }
   }
 
   async function loadHistory() {
@@ -869,6 +850,6 @@ export function useInventoryLookup(user) {
     initLoad, handleSearch, openBreakdown, handleSendToErp, toggleSelect, toggleSelectAll,
     handleSendSelected, handleSendAll, handleLoadAllQad, handleValidateSession,
     handleDeleteCount, handleRequestRecount, handleMarkDone, loadPendingRecounts,
-    exportHistoryCsv, loadHistory,
+    exportHistoryExcel, loadHistory,
   }
 }
