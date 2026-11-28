@@ -41,7 +41,12 @@ export function useInventoryLookup(user) {
   const page = ref(1)
 
   const view = ref('conteo')
-  const histDate = ref(new Date().toISOString().slice(0, 10))
+  const todayLocal = () => {
+    const d = new Date()
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  }
+  const histFrom = ref(todayLocal())
+  const histTo = ref(todayLocal())
   const histRows = ref([])
   const histLoading = ref(false)
   const histError = ref('')
@@ -788,16 +793,21 @@ export function useInventoryLookup(user) {
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = `historial-qad-${histDate.value}-${site.value}.csv`
+    const range = histFrom.value === histTo.value ? histFrom.value : `${histFrom.value}_a_${histTo.value}`
+    a.download = `historial-qad-${range}-${site.value}.csv`
     a.click()
     URL.revokeObjectURL(url)
   }
 
-  async function loadHistory(dateVal, siteVal) {
+  async function loadHistory() {
+    if (histFrom.value && histTo.value && histFrom.value > histTo.value) {
+      histError.value = 'La fecha "Desde" no puede ser mayor que "Hasta".'
+      return
+    }
     histLoading.value = true
     histError.value = ''
     try {
-      const resp = await inventoryApi.getCycleCountReport({ site: siteVal || site.value, date: dateVal || histDate.value })
+      const resp = await inventoryApi.getCycleCountReport({ site: site.value, from: histFrom.value, to: histTo.value })
       histRows.value = Array.isArray(resp.data?.data) ? resp.data.data : []
     } catch (e) {
       histError.value = e?.response?.data?.message || e?.message || 'Error cargando historial.'
@@ -852,7 +862,7 @@ export function useInventoryLookup(user) {
     selectedKey, breakdownLoading, breakdown, breakdownError,
     stockByPid, committedByPid, shippedByPid, qadError,
     sendingErp, sendingAll, selected, loadingAllQad, loadAllQadProgress,
-    page, view, histDate, histRows, histLoading, histError,
+    page, view, histFrom, histTo, histRows, histLoading, histError,
     sessionInfo, validating, qadSnapshotAt,
     pendingRecounts, pendingLoading, expandedValId, deletingRow, requestingRow, doneValidations,
     visibleRows, totals, allVisibleSelected, sessionValidated, canSeeResults, canSendQad, eligibleCount, panelOpen,

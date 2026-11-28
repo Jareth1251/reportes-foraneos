@@ -4,13 +4,14 @@ import { fmtDate, fmtMoney, histAmount, shortName, toInt } from '@/utils/invento
 
 const props = defineProps({
   site: { type: String, required: true },
-  histDate: { type: String, required: true },
+  histFrom: { type: String, required: true },
+  histTo: { type: String, required: true },
   histRows: { type: Array, default: () => [] },
   histLoading: { type: Boolean, default: false },
   histError: { type: String, default: '' },
 })
 
-const emit = defineEmits(['update:site', 'update:hist-date', 'refresh', 'export'])
+const emit = defineEmits(['update:site', 'update:hist-from', 'update:hist-to', 'refresh', 'export'])
 
 const totals = computed(() => {
   let rct = 0
@@ -44,12 +45,23 @@ const movementLabel = (d) => (d < 0 ? 'Salida' : d > 0 ? 'Entrada' : 'Sin difere
         </select>
       </div>
       <div>
-        <label class="block text-xs font-black text-base-content/60 mb-1.5">Fecha</label>
+        <label class="block text-xs font-black text-base-content/60 mb-1.5">Desde</label>
         <input
           type="date"
           class="input input-sm"
-          :value="props.histDate"
-          @change="emit('update:hist-date', $event.target.value)"
+          :value="props.histFrom"
+          :max="props.histTo"
+          @change="emit('update:hist-from', $event.target.value)"
+        />
+      </div>
+      <div>
+        <label class="block text-xs font-black text-base-content/60 mb-1.5">Hasta</label>
+        <input
+          type="date"
+          class="input input-sm"
+          :value="props.histTo"
+          :min="props.histFrom"
+          @change="emit('update:hist-to', $event.target.value)"
         />
       </div>
       <button class="btn btn-sm btn-primary" :disabled="props.histLoading" @click="emit('refresh')">
@@ -96,7 +108,7 @@ const movementLabel = (d) => (d < 0 ? 'Salida' : d > 0 ? 'Entrada' : 'Sin difere
         <tbody>
           <tr v-if="!props.histRows.length">
             <td colspan="14" class="text-center text-base-content/40 py-5">
-              {{ props.histLoading ? 'Cargando…' : 'Sin registros para esta fecha.' }}
+              {{ props.histLoading ? 'Cargando…' : 'Sin registros en este rango de fechas.' }}
             </td>
           </tr>
           <tr v-for="h in props.histRows" v-else :key="h.id">

@@ -82,6 +82,6 @@ export function postCycleCount(body, timeout = 30000) {
   return client.post('/cycle-count', body, { timeout })
 }
 
-export function getCycleCountReport({ site, date }) {
-  return client.get('/cycle-count/report', { params: { site, date }, headers: noCache, timeout: 30000 })
+export function getCycleCountReport({ site, from, to }) {
+  return client.get('/cycle-count/report', { params: { site, from, to }, headers: noCache, timeout: 60000 })
 }
