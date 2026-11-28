@@ -19,7 +19,7 @@ const {
   selectedKey, breakdownLoading, breakdown, breakdownError,
   stockByPid, committedByPid, shippedByPid, qadError,
   sendingErp, sendingAll, selected, loadingAllQad, loadAllQadProgress,
-  view, histDate, histRows, histLoading, histError,
+  view, histFrom, histTo, histRows, histLoading, histError,
   sessionInfo, validating, qadSnapshotAt,
   pendingRecounts, pendingLoading, expandedValId, deletingRow, requestingRow, doneValidations,
   visibleRows, totals, allVisibleSelected, sessionValidated, canSeeResults, canSendQad, eligibleCount, panelOpen,
@@ -31,17 +31,26 @@ const {
 
 function goHistorial() {
   view.value = 'historial'
-  loadHistory(histDate.value, site.value)
+  loadHistory()
 }
 
 function onHistSiteChange(v) {
   site.value = v
-  loadHistory(histDate.value, v)
+  loadHistory()
 }
 
-function onHistDateChange(v) {
-  histDate.value = v
-  loadHistory(v, site.value)
+function onHistFromChange(v) {
+  v = v || histTo.value
+  histFrom.value = v
+  if (histTo.value && v > histTo.value) histTo.value = v
+  loadHistory()
+}
+
+function onHistToChange(v) {
+  v = v || histFrom.value
+  histTo.value = v
+  if (histFrom.value && v < histFrom.value) histFrom.value = v
+  loadHistory()
 }
 
 onMounted(() => {
@@ -201,13 +210,15 @@ onMounted(() => {
     <HistorialTab
       v-else
       :site="site"
-      :hist-date="histDate"
+      :hist-from="histFrom"
+      :hist-to="histTo"
       :hist-rows="histRows"
       :hist-loading="histLoading"
       :hist-error="histError"
       @update:site="onHistSiteChange"
-      @update:hist-date="onHistDateChange"
-      @refresh="() => loadHistory(histDate, site)"
+      @update:hist-from="onHistFromChange"
+      @update:hist-to="onHistToChange"
+      @refresh="loadHistory"
       @export="exportHistoryCsv"
     />
   </div>

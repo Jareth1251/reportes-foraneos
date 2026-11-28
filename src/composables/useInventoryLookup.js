@@ -1,7 +1,7 @@
 import { ref, computed, watch } from 'vue'
 import Swal from 'sweetalert2'
 import * as inventoryApi from '@/services/inventoryLookup'
-import { toInt, siteLabel, rowKey, fmtDate } from '@/utils/inventoryLookupHelpers'
+import { toInt, siteLabel, rowKey, fmtDate, histAmount } from '@/utils/inventoryLookupHelpers'
 
 const PAGE_SIZE = 200
 
@@ -41,7 +41,12 @@ export function useInventoryLookup(user) {
   const page = ref(1)
 
   const view = ref('conteo')
-  const histDate = ref(new Date().toISOString().slice(0, 10))
+  const todayLocal = () => {
+    const d = new Date()
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  }
+  const histFrom = ref(todayLocal())
+  const histTo = ref(todayLocal())
   const histRows = ref([])
   const histLoading = ref(false)
   const histError = ref('')
@@ -767,7 +772,7 @@ export function useInventoryLookup(user) {
 
   function exportHistoryCsv() {
     if (!histRows.value.length) return
-    const cols = ['Hora', 'product_id', 'Artículo', 'Marca', 'Color', 'Talla', 'Contado', 'QAD antes', 'Diferencia', 'QAD final', 'Usuario', 'Estado']
+    const cols = ['Hora', 'product_id', 'Artículo', 'Marca', 'Color', 'Talla', 'Contado', 'QAD antes', 'Diferencia', 'Movimiento', 'QAD final', 'Costo unitario', 'Monto', 'Usuario', 'Estado']
     const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`
     const lines = [
       cols.map(esc).join(','),
@@ -775,8 +780,11 @@ export function useInventoryLookup(user) {
         fmtDate(h.sent_at), h.product_id, h.article || '', h.brand_name || '',
         h.color_label || '', h.size_label || '', toInt(h.counted_qty),
         h.qad_qty != null ? toInt(h.qad_qty) : '',
-        h.difference != null ? toInt(h.difference) : '',
+        h.difference != null ? Math.abs(toInt(h.difference)) : '',
+        toInt(h.difference) < 0 ? 'Salida' : toInt(h.difference) > 0 ? 'Entrada' : '',
         String(h.api_status || '').toUpperCase() === 'OK' ? toInt(h.counted_qty) : '',
+        h.unit_cost != null ? Number(h.unit_cost).toFixed(2) : '',
+        histAmount(h) != null ? Math.abs(histAmount(h)).toFixed(2) : '',
         h.user_name || h.user_id || '', h.api_status || '',
       ].map(esc).join(',')),
     ]
@@ -785,16 +793,21 @@ export function useInventoryLookup(user) {
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = `historial-qad-${histDate.value}-${site.value}.csv`
+    const range = histFrom.value === histTo.value ? histFrom.value : `${histFrom.value}_a_${histTo.value}`
+    a.download = `historial-qad-${range}-${site.value}.csv`
     a.click()
     URL.revokeObjectURL(url)
   }
 
-  async function loadHistory(dateVal, siteVal) {
+  async function loadHistory() {
+    if (histFrom.value && histTo.value && histFrom.value > histTo.value) {
+      histError.value = 'La fecha "Desde" no puede ser mayor que "Hasta".'
+      return
+    }
     histLoading.value = true
     histError.value = ''
     try {
-      const resp = await inventoryApi.getCycleCountReport({ site: siteVal || site.value, date: dateVal || histDate.value })
+      const resp = await inventoryApi.getCycleCountReport({ site: site.value, from: histFrom.value, to: histTo.value })
       histRows.value = Array.isArray(resp.data?.data) ? resp.data.data : []
     } catch (e) {
       histError.value = e?.response?.data?.message || e?.message || 'Error cargando historial.'
@@ -849,7 +862,7 @@ export function useInventoryLookup(user) {
     selectedKey, breakdownLoading, breakdown, breakdownError,
     stockByPid, committedByPid, shippedByPid, qadError,
     sendingErp, sendingAll, selected, loadingAllQad, loadAllQadProgress,
-    page, view, histDate, histRows, histLoading, histError,
+    page, view, histFrom, histTo, histRows, histLoading, histError,
     sessionInfo, validating, qadSnapshotAt,
     pendingRecounts, pendingLoading, expandedValId, deletingRow, requestingRow, doneValidations,
     visibleRows, totals, allVisibleSelected, sessionValidated, canSeeResults, canSendQad, eligibleCount, panelOpen,
