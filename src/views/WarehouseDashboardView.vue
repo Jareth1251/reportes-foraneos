@@ -2,10 +2,12 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import ExcelJS from 'exceljs'
+import Swal from 'sweetalert2'
+import LineChart from '@/components/warehouseDashboard/LineChart.vue'
 import { useAuthStore } from '@/stores/auth'
 import { SESSION_KEY } from '@/router'
 import { useWarehouseDashboard } from '@/composables/useWarehouseDashboard'
-import { fmtDmy } from '@/utils/warehouseWeek'
+import { fmtDmy, toYmd } from '@/utils/warehouseWeek'
 import { REPORT_HEADER_FILL, REPORT_HEADER_FONT, downloadWorkbook } from '@/utils/excelExport'
 
 const router = useRouter()
@@ -14,19 +16,31 @@ if (!sessionStorage.getItem(SESSION_KEY)) {
 }
 const auth = useAuthStore()
 
-const { week, loading, failures, loadedAt, views, fetchAll, shiftWeek, setWeekFromDate } = useWarehouseDashboard()
+const { week, loading, failures, loadedAt, views, fetchAll, shiftWeek, setWeekFromDate, registerWeek, registering } = useWarehouseDashboard()
 
 const MENU = [
-  { key: 'general', label: 'Reporte general' },
-  { key: 'tienda', label: 'Tienda' },
-  { key: 'foraneo', label: 'Foráneo' },
-  { key: 'domicilio', label: 'Domicilio' },
-  { key: 'pagina', label: 'Página' },
-  { key: 'mexico', label: 'México' },
-  { key: 'errores', label: 'Errores MTY' },
-  { key: 'erroresMx', label: 'Errores CDMX' },
-  { key: 'transferencias', label: 'Transferencias' },
+  { key: 'general', label: 'Reporte general', group: 'Indicadores' },
+  { key: 'tienda', label: 'Tienda', group: 'Indicadores' },
+  { key: 'foraneo', label: 'Foráneo', group: 'Indicadores' },
+  { key: 'domicilio', label: 'Domicilio', group: 'Indicadores' },
+  { key: 'pagina', label: 'Página', group: 'Indicadores' },
+  { key: 'mexico', label: 'México', group: 'Indicadores' },
+  { key: 'errores', label: 'Errores MTY', group: 'Indicadores' },
+  { key: 'erroresMx', label: 'Errores CDMX', group: 'Indicadores' },
+  { key: 'transferencias', label: 'Transferencias', group: 'Indicadores' },
+  { key: 'incidencias', label: 'Incidencias', group: 'Indicadores' },
+  { key: 'devoluciones', label: 'Devoluciones', group: 'Indicadores' },
+  { key: 'historico', label: 'Histórico', group: 'Indicadores' },
+  { key: 'surtidores', label: 'Surtidores', group: 'Productividad MTY' },
+  { key: 'empacadores', label: 'Empacadores', group: 'Productividad MTY' },
+  { key: 'despachadores', label: 'Despachadores', group: 'Productividad MTY' },
+  { key: 'tiemposSurtido', label: 'Tiempos de surtido', group: 'Productividad MTY' },
+  { key: 'tiempoCliente', label: 'Tiempo cliente tienda', group: 'Productividad MTY' },
 ]
+const MENU_GROUPS = [...new Set(MENU.map((m) => m.group))].map((group) => ({
+  group,
+  items: MENU.filter((m) => m.group === group),
+}))
 
 const active = ref('general')
 const activeView = computed(() => views.value[active.value])
@@ -43,6 +57,42 @@ function barWidth(tbl, col, row) {
   if (row._total) return 0
   const max = Math.max(0, ...tbl.rows.filter((r) => !r._total).map((r) => Number(r[col.key]) || 0))
   return max ? Math.round(((Number(row[col.key]) || 0) / max) * 100) : 0
+}
+
+// Igual que "REGISTRAR EN HISTÓRICO" del Excel: guarda la foto de la semana en
+// pantalla; si ya estaba registrada, la reemplaza.
+async function onRegisterWeek() {
+  if (failures.value.length) {
+    Swal.fire({ icon: 'warning', title: 'No se puede registrar', text: `Faltó cargar: ${failures.value.join(', ')}. Actualiza y vuelve a intentar.` })
+    return
+  }
+  const { number, start, end } = week.value
+  const general = views.value.general.cards
+  const value = (label) => general.find((c) => c.label === label)?.value ?? '—'
+  const unfinished = end >= toYmd(new Date())
+  const already = views.value.historico.cards[2].value === 'Registrada'
+  const { isConfirmed } = await Swal.fire({
+    icon: unfinished ? 'warning' : 'question',
+    title: `Registrar SEM ${number}`,
+    html: `
+      <div style="text-align:left;font-size:14px">
+        <p>Del ${fmtDmy(start)} al ${fmtDmy(end)}</p>
+        ${unfinished ? '<p style="color:#B45309"><b>La semana todavía no termina.</b> Los números pueden cambiar.</p>' : ''}
+        ${already ? '<p style="color:#B45309">Ya estaba registrada: se reemplaza.</p>' : ''}
+        <p>Tienda ${value('Tienda')} · Foráneo ${value('Foráneo')} · Domicilio ${value('Domicilio')} · Página ${value('Página')} · México ${value('México · entregados')}</p>
+      </div>`,
+    showCancelButton: true,
+    confirmButtonText: 'Registrar',
+    cancelButtonText: 'Cancelar',
+    confirmButtonColor: '#DC2626',
+  })
+  if (!isConfirmed) return
+  try {
+    await registerWeek()
+    Swal.fire({ icon: 'success', title: `SEM ${number} registrada`, timer: 1800, showConfirmButton: false })
+  } catch (err) {
+    Swal.fire({ icon: 'error', title: 'No se pudo registrar', text: err?.response?.data?.message || err.message })
+  }
 }
 
 function onDatePick(event) {
@@ -113,20 +163,25 @@ onMounted(() => fetchAll())
           <span v-if="!loading">↻ Actualizar</span>
           <span v-else>Cargando…</span>
         </button>
+        <button class="btn btn-xs bg-red-600 hover:bg-red-700 text-white border-0" :disabled="loading || registering" @click="onRegisterWeek">
+          {{ registering ? 'Registrando…' : '📌 Registrar semana' }}
+        </button>
         <button class="btn btn-xs btn-success" :disabled="loading" @click="exportExcel">⬇ Exportar Excel</button>
       </div>
     </div>
 
     <div class="flex-1 flex overflow-hidden">
       <nav class="flex-none w-48 bg-base-100 border-r border-base-300 p-3 flex flex-col gap-1.5 overflow-y-auto">
-        <div class="text-[10px] font-bold text-base-content/50 uppercase tracking-wide mb-1">Indicadores</div>
-        <button
-          v-for="item in MENU"
-          :key="item.key"
-          class="btn btn-sm justify-start border-0 font-semibold"
-          :class="active === item.key ? 'bg-slate-900 text-white hover:bg-slate-800' : 'bg-red-600 text-white hover:bg-red-700'"
-          @click="active = item.key"
-        >{{ item.label }}</button>
+        <template v-for="(section, i) in MENU_GROUPS" :key="section.group">
+          <div class="text-[10px] font-bold text-base-content/50 uppercase tracking-wide mb-1" :class="i ? 'mt-3' : ''">{{ section.group }}</div>
+          <button
+            v-for="item in section.items"
+            :key="item.key"
+            class="btn btn-sm justify-start border-0 font-semibold"
+            :class="active === item.key ? 'bg-slate-900 text-white hover:bg-slate-800' : section.group === 'Indicadores' ? 'bg-red-600 text-white hover:bg-red-700' : 'bg-slate-600 text-white hover:bg-slate-700'"
+            @click="active = item.key"
+          >{{ item.label }}</button>
+        </template>
       </nav>
 
       <main class="flex-1 overflow-auto p-4">
@@ -159,6 +214,14 @@ onMounted(() => fetchAll())
             </button>
           </div>
 
+          <div v-if="activeView.charts?.length" class="grid gap-4 xl:grid-cols-2 mb-5">
+            <section v-for="chart in activeView.charts" :key="chart.title" class="bg-base-100 rounded-lg shadow-sm overflow-hidden">
+              <h2 class="px-3 py-2 text-xs font-bold uppercase text-white bg-slate-800">{{ chart.title }}</h2>
+              <div v-if="!chart.series.length || !chart.labels.length" class="px-3 py-6 text-center text-xs text-base-content/50">Sin datos</div>
+              <div v-else class="p-2 text-slate-700"><LineChart :labels="chart.labels" :series="chart.series" /></div>
+            </section>
+          </div>
+
           <div class="grid gap-4 xl:grid-cols-2">
             <section v-for="tbl in activeView.tables" :key="tbl.title" class="bg-base-100 rounded-lg shadow-sm overflow-hidden" :class="tbl.columns.length > 5 ? 'xl:col-span-2' : ''">
               <h2 class="px-3 py-2 text-xs font-bold uppercase text-white bg-slate-800">{{ tbl.title }}</h2>
@@ -189,6 +252,7 @@ onMounted(() => fetchAll())
               </div>
             </section>
           </div>
+          <p v-if="activeView.note" class="mt-3 text-[11px] text-base-content/60">{{ activeView.note }}</p>
         </template>
       </main>
     </div>

@@ -39,10 +39,12 @@ export function weekNumber(mondayYmd) {
   return Math.floor(Math.round((monday - firstMonday) / DAY_MS) / 7) + 1
 }
 
+// year / month: los del jueves de la semana (así los registra el Excel).
 export function weekInfo(anyYmd) {
   const start = mondayOf(anyYmd)
   const end = addDays(start, 6)
-  return { start, end, number: weekNumber(start) }
+  const thursday = parseYmd(addDays(start, 3))
+  return { start, end, number: weekNumber(start), year: thursday.getFullYear(), month: thursday.getMonth() + 1 }
 }
 
 export function weekDays(mondayYmd) {

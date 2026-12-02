@@ -1,8 +1,15 @@
 import { computed, ref } from 'vue'
 import { api } from '@/config/axios'
 import { useReporteMaestro } from './useReporteMaestro'
-import { weekInfo, weekDays, dayLabel, toYmd, addDays } from '@/utils/warehouseWeek'
-import { EXCLUDED_CARRIERS, EXCLUDED_DRIVERS, EXCLUDED_STATUSES } from '@/config/warehouseDashboard'
+import { weekInfo, weekDays, toYmd, addDays } from '@/utils/warehouseWeek'
+import {
+  norm, num, filled, isWorked, isCanceled, isTiendaArea, isExcludedCarrier, isExcludedDriver, prettyLabel, fmtInt, fmtMoney, fmtPct, ratio, totals, byDay, groupBy, withTotal, COLS_PED_PZS, table,
+} from '@/utils/warehouseDashboardHelpers'
+import { productivityViews } from './warehouseProductivity'
+import { incidentsView, returnsView } from './warehouseReturnsIncidents'
+import { historyView } from './warehouseHistory'
+import { fetchCustomerIncidentReport } from '@/services/incidents'
+import { listStoreReturns } from '@/services/storeReturns'
 
 // Tablero de Indicadores de Almacén: réplica web del Excel semanal del
 // encargado de almacén (TABLERO_INDICADORES_ALMACEN). Todo se calcula al vuelo
@@ -13,118 +20,6 @@ import { EXCLUDED_CARRIERS, EXCLUDED_DRIVERS, EXCLUDED_STATUSES } from '@/config
 //   - Transferencias (POS back /transfer-report)
 // Cada vista se describe como { cards, tables } para que la pantalla y el
 // Excel exportado salgan de la misma definición.
-
-function norm(value) {
-  return String(value ?? '')
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .replace(/_/g, ' ')
-    .toLowerCase()
-    .trim()
-}
-
-function carrierKey(value) {
-  return norm(value).replace(/[\s-]+/g, '')
-}
-
-function num(value) {
-  const n = Number(value)
-  return Number.isFinite(n) ? n : 0
-}
-
-// El Excel cuenta celdas no vacías de "Conteo de pedidos": "N/A" sí cuenta.
-function filled(value) {
-  return value !== '' && value != null
-}
-
-function isWorked(row) {
-  return !EXCLUDED_STATUSES.includes(norm(row.status_label))
-}
-
-function isCanceled(row) {
-  return norm(row.status_label).startsWith('cancel')
-}
-
-function isTiendaArea(row) {
-  return row.area === 'Tienda' || row.area === 'Cliente pasa'
-}
-
-function isExcludedCarrier(carrier) {
-  return EXCLUDED_CARRIERS.includes(carrierKey(carrier))
-}
-
-function isExcludedDriver(name) {
-  const upper = String(name || '').toUpperCase().replace(/Y/g, 'I')
-  return EXCLUDED_DRIVERS.some((words) => words.every((w) => upper.includes(w)))
-}
-
-function prettyLabel(value, fallback = '(sin dato)') {
-  const text = String(value ?? '').trim()
-  if (!text || text === 'N/A') return fallback
-  return text
-    .split(/[_\s]+/)
-    .filter(Boolean)
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
-    .join(' ')
-}
-
-const fmtInt = (n) => Math.round(num(n)).toLocaleString('es-MX')
-const fmtMoney = (n) => num(n).toLocaleString('es-MX', { style: 'currency', currency: 'MXN', maximumFractionDigits: 0 })
-const fmtPct = (n, digits = 1) => `${(num(n) * 100).toFixed(digits)}%`
-const ratio = (a, b) => (b ? a / b : 0)
-
-// --- agregaciones -----------------------------------------------------------
-
-function totals(list, pieces = (r) => num(r.quantity)) {
-  return { pedidos: list.length, piezas: list.reduce((s, r) => s + pieces(r), 0) }
-}
-
-function byDay(list, days, dateOf, pieces = (r) => num(r.quantity)) {
-  const map = new Map(days.map((d) => [d, { pedidos: 0, piezas: 0 }]))
-  for (const r of list) {
-    const bucket = map.get(dateOf(r))
-    if (!bucket) continue
-    bucket.pedidos += 1
-    bucket.piezas += pieces(r)
-  }
-  const rows = days
-    .map((d) => ({ key: dayLabel(d), ...map.get(d) }))
-    .filter((r, i) => i < 6 || r.pedidos > 0) // el domingo solo si hubo operación
-  return withTotal(rows, ['pedidos', 'piezas'])
-}
-
-function groupBy(list, keyOf, pieces = (r) => num(r.quantity)) {
-  const map = new Map()
-  for (const r of list) {
-    const key = keyOf(r)
-    if (!map.has(key)) map.set(key, { key, pedidos: 0, piezas: 0 })
-    const bucket = map.get(key)
-    bucket.pedidos += 1
-    bucket.piezas += pieces(r)
-  }
-  return [...map.values()].sort((a, b) => b.pedidos - a.pedidos || String(a.key).localeCompare(String(b.key)))
-}
-
-function withTotal(rows, sumKeys, label = 'Total') {
-  if (!rows.length) return rows
-  const total = { key: label, _total: true }
-  for (const k of sumKeys) total[k] = rows.reduce((s, r) => s + num(r[k]), 0)
-  return [...rows, total]
-}
-
-const COLS_PED_PZS = [
-  { key: 'key', label: '' },
-  { key: 'pedidos', label: 'Pedidos', format: fmtInt, bar: true },
-  { key: 'piezas', label: 'Piezas', format: fmtInt },
-]
-
-function table(title, firstLabel, rows, columns = COLS_PED_PZS) {
-  return {
-    title,
-    columns: columns.map((c, i) => (i === 0 ? { ...c, label: firstLabel } : c)),
-    rows,
-  }
-}
 
 // --- errores de surtido -----------------------------------------------------
 
@@ -223,6 +118,10 @@ export function useWarehouseDashboard() {
   const cdmx = useReporteMaestro(ref('3100'))
   const deliveries = ref([])
   const transfers = ref([])
+  const customerIncidents = ref([])
+  const storeReturns = ref([])
+  const history = ref({ weeks: [], months: [] })
+  const registering = ref(false)
   const loading = ref(false)
   const failures = ref([])
   const loadedAt = ref(null)
@@ -239,6 +138,11 @@ export function useWarehouseDashboard() {
     return Array.isArray(json?.data) ? json.data : []
   }
 
+  async function fetchHistory(fromYear) {
+    const { data } = await api.get('/warehouse-dashboard/history', { params: { from_year: fromYear } })
+    return { weeks: data?.data?.weeks ?? [], months: data?.data?.months ?? [] }
+  }
+
   async function fetchAll() {
     const { start, end } = week.value
     loading.value = true
@@ -253,13 +157,16 @@ export function useWarehouseDashboard() {
         .catch((err) => {
           console.error(`[useWarehouseDashboard] ${label}`, err)
           failures.value.push(label)
-          if (target) target.value = []
+          if (target) target.value = Array.isArray(target.value) ? [] : { weeks: [], months: [] }
         })
     await Promise.all([
       guard('Reporte Maestro Monterrey', mty.fetchAll({ force: true })),
       guard('Reporte Maestro CDMX', cdmx.fetchAll({ force: true })),
       guard('Última Milla', fetchDeliveries(start, end), deliveries),
       guard('Transferencias', fetchTransfers(start, end), transfers),
+      guard('Incidencias con clientes', fetchCustomerIncidentReport({ from: start, to: end }), customerIncidents),
+      guard('Histórico', fetchHistory(week.value.year - 1), history),
+      guard('Devoluciones', listStoreReturns({ from: start, to: end }).then((d) => (Array.isArray(d) ? d : d?.data ?? [])), storeReturns),
     ])
     loadedAt.value = new Date()
     loading.value = false
@@ -374,6 +281,60 @@ export function useWarehouseDashboard() {
     ]
   }
 
+  // --- Indicadores crudos de la semana (lo que guarda "Registrar semana") ---
+  const weekMetrics = computed(() => {
+    const t = totals(tienda.value)
+    const f = totals(foraneo.value)
+    const d = totals(domicilio.value, deliveryPieces)
+    const p = totals(pagina.value)
+    const mx = totals(mexico.value)
+    const tr = transferData.value
+    const returnItems = storeReturns.value.flatMap((r) => r.items || [])
+    return {
+      orders_store: t.pedidos,
+      pieces_store: t.piezas,
+      orders_foreign: f.pedidos,
+      pieces_foreign: f.piezas,
+      orders_home: d.pedidos,
+      pieces_home: d.piezas,
+      orders_home_without_excluded: domicilioSinExcluidos.value.length,
+      orders_web: p.pedidos,
+      pieces_web: p.piezas,
+      orders_total: t.pedidos + f.pedidos + d.pedidos + p.pedidos,
+      pieces_total: t.piezas + f.piezas + d.piezas + p.piezas,
+      canceled_store: tiendaCanceled.value.length,
+      picking_errors: errorsMty.value.length,
+      picking_errors_mexico: errorsCdmx.value.length,
+      incidents: customerIncidents.value.length,
+      returns_lines: returnItems.length,
+      returns_pieces: returnItems.reduce((s, i) => s + num(i.quantity), 0),
+      orders_mexico: mx.pedidos,
+      pieces_mexico: mx.piezas,
+      canceled_mexico: mexicoCanceled.value.length,
+      transfers_mty_count: tr.mty.count,
+      transfers_mty_pieces: tr.mty.piezas,
+      transfers_cdmx_count: tr.cdmx.count,
+      transfers_cdmx_pieces: tr.cdmx.piezas,
+      transfers_cost: tr.mty.costo + tr.cdmx.costo,
+    }
+  })
+
+  async function registerWeek() {
+    const { year, number, month, start, end } = week.value
+    registering.value = true
+    try {
+      await api.put(`/warehouse-dashboard/history/weeks/${year}/${number}`, {
+        month,
+        week_start: start,
+        week_end: end,
+        metrics: weekMetrics.value,
+      })
+      history.value = await fetchHistory(year - 1)
+    } finally {
+      registering.value = false
+    }
+  }
+
   // --- Vistas ---
   const views = computed(() => {
     const t = totals(tienda.value)
@@ -384,6 +345,8 @@ export function useWarehouseDashboard() {
     const mx = totals(mexico.value)
     const tr = transferData.value
     const fecha = (r) => String(r.fecha)
+    const incidencias = incidentsView(customerIncidents.value)
+    const devoluciones = returnsView(storeReturns.value)
 
     const general = {
       cards: [
@@ -395,6 +358,8 @@ export function useWarehouseDashboard() {
         { label: 'Piezas por pedido', value: ratio(total.piezas, total.pedidos).toFixed(1), sub: 'promedio de la semana' },
         { label: 'Turnos cancelados', value: fmtInt(tiendaCanceled.value.length), sub: 'Tienda / Cliente pasa', view: 'tienda' },
         { label: 'Errores de surtido', value: fmtInt(errorsMty.value.length), sub: `${fmtPct(ratio(errorsMty.value.length, total.pedidos), 2)} de los pedidos`, view: 'errores' },
+        incidencias.cards[0],
+        devoluciones.cards[0],
         { label: 'México · entregados', value: fmtInt(mx.pedidos), sub: `${fmtInt(mx.piezas)} piezas`, view: 'mexico' },
         { label: 'México · cancelados', value: fmtInt(mexicoCanceled.value.length), sub: `${fmtPct(ratio(mexicoCanceled.value.length, mexicoCanceled.value.length + mx.pedidos))} de los turnos`, view: 'mexico' },
         { label: 'Transf. solicitadas MTY', value: fmtInt(tr.mty.count), sub: `${fmtInt(tr.mty.piezas)} piezas`, view: 'transferencias' },
@@ -463,9 +428,12 @@ export function useWarehouseDashboard() {
       transferencias: {
         cards: general.cards.filter((c) => c.view === 'transferencias'),
         tables: [...transferTables('mty', 'MTY (envía CDMX)'), ...transferTables('cdmx', 'CDMX (envía MTY)')],
-      },
+      },      incidencias,
+      devoluciones,
+      historico: historyView(history.value, week.value),
+      ...productivityViews(mtyRows.value, days.value),
     }
   })
 
-  return { week, days, loading, failures, loadedAt, views, fetchAll, shiftWeek, setWeekFromDate }
+  return { week, days, loading, failures, loadedAt, views, fetchAll, shiftWeek, setWeekFromDate, registerWeek, registering }
 }

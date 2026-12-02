@@ -13,3 +13,21 @@ export const EXCLUDED_DRIVERS = [['URIEL', 'VELOZ']]
 
 // Estados que no cuentan como pedido trabajado.
 export const EXCLUDED_STATUSES = ['cancelado', 'por surtir']
+
+// Criterios de RESUMEN DE TIEMPOS (Reporte de Productividad): un pedido chico
+// (hasta maxPieces piezas) es CRÍTICO si tardó criticalMinutes o más en
+// surtirse y "a revisar" si tardó reviewMinutes o más. Los que pasan de
+// excludeMinutes (o cruzan de día) no entran al promedio.
+export const SURTIDO_TIME_CRITERIA = {
+  maxPieces: 10,
+  criticalMinutes: 30,
+  reviewMinutes: 20,
+  excludeMinutes: 480,
+}
+
+// TIEMPO TOTAL CLIENTE: no contar turnos que estuvieron en pausa.
+export const CUSTOMER_TIME_EXCLUDE_PAUSED = true
+
+// Nombres que no son personas de almacén y aparecen en las columnas de
+// empacador / despachador (el Excel los ocultaba a mano en las tablas).
+export const EXCLUDED_STAFF_NAMES = ['GUIA', 'CDMX']
