@@ -114,8 +114,8 @@ function errorsView(rows, errors, totalPedidos) {
 
 export function useWarehouseDashboard() {
   const week = ref(weekInfo(toYmd(new Date())))
-  const mty = useReporteMaestro(ref('3000'))
-  const cdmx = useReporteMaestro(ref('3100'))
+  const mty = useReporteMaestro(ref('3000'), { withAmounts: false })
+  const cdmx = useReporteMaestro(ref('3100'), { tiendaOnly: true, withAmounts: false })
   const deliveries = ref([])
   const transfers = ref([])
   const customerIncidents = ref([])

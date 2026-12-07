@@ -365,7 +365,11 @@ function erpKeysOf(...values) {
     .filter(Boolean)
 }
 
-export function useReporteMaestro(site) {
+// Opciones (las usa el Tablero de Almacén):
+//   - tiendaOnly: solo trae tienda (checkins); /foraneos y /admin/orders/paid no
+//     filtran por sucursal, así que una segunda instancia los pediría repetidos.
+//   - withAmounts: false omite la consulta de montos.
+export function useReporteMaestro(site, { tiendaOnly = false, withAmounts = true } = {}) {
   const loading = ref(false)
   const dateStart = ref(ymdLocal())
   const dateEnd = ref(ymdLocal())
@@ -373,7 +377,7 @@ export function useReporteMaestro(site) {
   const tiendaRows = ref([])
   const foraneoAndPaginaRows = ref([])
 
-  const checkinReports = useCheckinReports(site)
+  const checkinReports = useCheckinReports(site, { withAmounts })
 
   const rows = computed(() =>
     [...tiendaRows.value, ...foraneoAndPaginaRows.value].sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)))
@@ -387,13 +391,13 @@ export function useReporteMaestro(site) {
 
       const [, foraneosData, paginaData] = await Promise.all([
         checkinReports.fetchDetail({ force: true }),
-        api.get('/foraneos', {
+        tiendaOnly ? [] : api.get('/foraneos', {
           params: { include_returned: 1, include_pasa: 1, from: dateStart.value, to: dateEnd.value },
         }).then((r) => r.data).catch((err) => {
           console.error('[useReporteMaestro] error foraneos', err)
           return []
         }),
-        api.get('/admin/orders/paid', {
+        tiendaOnly ? [] : api.get('/admin/orders/paid', {
           params: { date_from: dateStart.value, date_to: dateEnd.value, strict_date: 1 },
         }).then((r) => r.data?.data || []).catch((err) => {
           console.error('[useReporteMaestro] error pagina', err)

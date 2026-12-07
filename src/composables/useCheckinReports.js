@@ -135,7 +135,9 @@ function processRows(rows) {
     })
 }
 
-export function useCheckinReports(site) {
+// withAmounts: false omite la consulta de montos (ej. Tablero de Almacén, que
+// no los muestra y pide una semana entera de pedidos).
+export function useCheckinReports(site, { withAmounts = true } = {}) {
   const loading = ref(false)
   const totalsLoading = ref(false)
   const totals = ref({})
@@ -203,7 +205,7 @@ export function useCheckinReports(site) {
           if (clean) idsSet.add(clean)
         })
       })
-      await fetchSnapshotMontos(Array.from(idsSet))
+      if (withAmounts) await fetchSnapshotMontos(Array.from(idsSet))
 
       detail.value = processRows(rows)
       lastFetchedKey = key
