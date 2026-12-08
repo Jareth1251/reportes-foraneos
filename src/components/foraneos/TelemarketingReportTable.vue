@@ -2,18 +2,20 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import { normalize } from '@/utils/reportTime'
 import { exportToExcel } from '@/utils/excelExport'
-import { extractTerritoriesArray, norm, safeJsonParse } from '@/utils/indicadoresHelpers'
+import { api } from '@/config/axios'
 
 const props = defineProps({
   dateStart: { type: String, default: '' },
   dateEnd: { type: String, default: '' },
 })
 
-// Reporte armado en el backend (routes/telemarketing.js): parte del QAD para
+// Reporte armado en API-Base (TelemarketingReportService): parte del QAD para
 // saber TODOS los pedidos que creó cada agente del dept 005 y los cruza con
 // remote_orders para el estado real (entregado / facturado / creado sin facturar).
+// El territorio de cada venta es el territorio actual del cliente del pedido.
 const rows = ref([])
 const agentsFailed = ref([])
+const customersPending = ref(0)
 const loading = ref(false)
 const errored = ref(false)
 
@@ -21,72 +23,32 @@ async function fetchReport() {
   loading.value = true
   errored.value = false
   try {
-    const params = new URLSearchParams({ from: props.dateStart, to: props.dateEnd })
-    const res = await fetch(`/node-api/telemarketing-report?${params}`)
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    const data = await res.json()
+    const { data } = await api.get('/foraneos/telemarketing-report', {
+      params: { from: props.dateStart, to: props.dateEnd },
+    })
     rows.value = Array.isArray(data?.rows) ? data.rows : []
     agentsFailed.value = Array.isArray(data?.agents_failed) ? data.agents_failed : []
+    customersPending.value = Number(data?.customers_pending) || 0
   } catch (err) {
     console.error('[telemarketing-report]', err)
     rows.value = []
+    customersPending.value = 0
     errored.value = true
   } finally {
     loading.value = false
   }
 }
 
-// ── Territorios ───────────────────────────────────────────────────────────
-// El agente_code es la clave de venta (salesPersonId) del territorio en QAD.
-// Se usa el mismo endpoint y la misma caché local que Indicadores.
-const TERR_CACHE_KEY = 'kpi_territories_cache_v1'
-const TERR_CACHE_TTL_MS = 1000 * 60 * 60 * 12
-const territoriesBySeller = ref({})
-
-async function fetchTerritories() {
-  let list = null
-  const cached = safeJsonParse(localStorage.getItem(TERR_CACHE_KEY), null)
-  if (cached?.ts && Array.isArray(cached.data) && cached.data.length && (Date.now() - cached.ts) < TERR_CACHE_TTL_MS) {
-    list = cached.data
-  } else {
-    try {
-      const res = await fetch('/node-api/territories')
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      list = extractTerritoriesArray(await res.json())
-      if (list.length) {
-        try { localStorage.setItem(TERR_CACHE_KEY, JSON.stringify({ ts: Date.now(), data: list })) } catch {}
-      }
-    } catch (err) {
-      console.error('[telemarketing-report] territorios', err)
-      list = []
-    }
-  }
-  // Un agente puede tener más de un territorio: se guardan todos.
-  const map = {}
-  for (const t of list) {
-    const seller = norm(t.salesPersonId)
-    const name = String(t.name || '').trim()
-    if (!seller || !name) continue
-    if (!map[seller]) map[seller] = []
-    if (!map[seller].includes(name)) map[seller].push(name)
-  }
-  territoriesBySeller.value = map
-}
-
-const rowsWithTerritory = computed(() =>
-  rows.value.map((r) => {
-    const list = territoriesBySeller.value[norm(r.agente_code)] || []
-    return { ...r, territorios: list, territorio: list.join(', ') }
-  }),
-)
+onMounted(fetchReport)
+watch(() => [props.dateStart, props.dateEnd], fetchReport)
 
 const NO_TERRITORY = '__none__'
 // Solo los territorios que aparecen en el reporte, no todo el catálogo.
 const territoryOptions = computed(() => {
   const set = new Set()
   let hasNone = false
-  for (const r of rowsWithTerritory.value) {
-    if (r.territorios.length) r.territorios.forEach((t) => set.add(t))
+  for (const r of rows.value) {
+    if (r.territorio) set.add(r.territorio)
     else hasNone = true
   }
   const opts = [...set].sort((a, b) => a.localeCompare(b, 'es')).map((t) => ({ value: t, label: t }))
@@ -94,11 +56,14 @@ const territoryOptions = computed(() => {
   return opts
 })
 
-onMounted(() => {
-  fetchReport()
-  fetchTerritories()
-})
-watch(() => [props.dateStart, props.dateEnd], fetchReport)
+function territoryTitle(r) {
+  const own = (r.agente_territorios || []).join(', ') || 'ninguno'
+  if (!r.customer_id) return `Cliente aún no consultado en QAD (se actualiza cada 30 min). Territorios del agente: ${own}`
+  if (!r.territorio) return `El cliente ${r.customer_id} no tiene territorio en QAD. Territorios del agente: ${own}`
+  return r.territorio_del_agente
+    ? `Cliente ${r.customer_id}`
+    : `El cliente ${r.customer_id} no está en los territorios del agente (${own})`
+}
 
 // ── Filtro ────────────────────────────────────────────────────────────────
 const agentFilter = ref('')
@@ -107,9 +72,9 @@ const territoryFilter = ref('')
 const filteredRows = computed(() => {
   const q = normalize(agentFilter.value)
   const terr = territoryFilter.value
-  return rowsWithTerritory.value.filter((r) => {
-    if (terr === NO_TERRITORY && r.territorios.length) return false
-    if (terr && terr !== NO_TERRITORY && !r.territorios.includes(terr)) return false
+  return rows.value.filter((r) => {
+    if (terr === NO_TERRITORY && r.territorio) return false
+    if (terr && terr !== NO_TERRITORY && r.territorio !== terr) return false
     if (!q) return true
     return normalize(r.agente || '').includes(q) || normalize(r.agente_code || '').includes(q)
   })
@@ -153,6 +118,7 @@ const EXPORT_FIELDS = {
   erp_order_id: 'Pedido',
   agente: 'Agente Telemarketing',
   territorio: 'Territorio',
+  agente_territorios_txt: 'Territorios del Agente',
   estado: 'Estado',
   subtotal: 'Monto sin IVA',
   invoice_id: 'Factura',
@@ -163,6 +129,8 @@ const EXPORT_FIELDS = {
 function exportReport() {
   const data = filteredRows.value.map((r) => ({
     ...r,
+    territorio: r.territorio || '',
+    agente_territorios_txt: (r.agente_territorios || []).join(', '),
     invoice_id: r.invoice_id || '',
     carrier: r.carrier || '',
     subtotal: r.subtotal ?? '',
@@ -209,6 +177,11 @@ function exportReport() {
       ⚠ No se pudo consultar QAD para: {{ agentsFailed.join(', ') }}
     </div>
 
+    <div v-if="!loading && customersPending" class="mb-3 text-xs text-base-content/60">
+      {{ customersPending }} pedido(s) aún sin territorio: el cliente de los pedidos nuevos se consulta en QAD
+      cada 30 minutos.
+    </div>
+
     <div v-if="loading" class="flex justify-center py-16">
       <span class="loading loading-spinner loading-lg text-primary"></span>
     </div>
@@ -234,7 +207,12 @@ function exportReport() {
               <td>{{ r.customer_name || '—' }}</td>
               <td class="tabular-nums whitespace-nowrap">{{ r.erp_order_id || '—' }}</td>
               <td class="whitespace-nowrap">{{ r.agente || '—' }}</td>
-              <td class="whitespace-nowrap">{{ r.territorio || '—' }}</td>
+              <td class="whitespace-nowrap" :title="territoryTitle(r)">
+                <span v-if="!r.territorio" class="text-base-content/40">—</span>
+                <span v-else :class="r.territorio_del_agente ? '' : 'text-amber-700'">
+                  {{ r.territorio }}<span v-if="!r.territorio_del_agente" class="ml-1 text-xs">(fuera de sus territorios)</span>
+                </span>
+              </td>
               <td class="whitespace-nowrap" :class="estadoClass(r.estado)">{{ r.estado }}</td>
               <td
                 class="tabular-nums whitespace-nowrap text-right"
