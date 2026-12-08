@@ -112,7 +112,10 @@ function errorsView(rows, errors, totalPedidos) {
 
 // --- composable -------------------------------------------------------------
 
-export function useWarehouseDashboard() {
+// errorsOnly: solo carga los Reportes Maestros (MTY y CDMX), que es todo lo que
+// necesitan las vistas de errores; lo usa el módulo Bono de Productividad para
+// no pedir Última Milla, transferencias, histórico, etc.
+export function useWarehouseDashboard({ errorsOnly = false } = {}) {
   const week = ref(weekInfo(toYmd(new Date())))
   const mty = useReporteMaestro(ref('3000'), { withAmounts: false })
   const cdmx = useReporteMaestro(ref('3100'), { tiendaOnly: true, withAmounts: false })
@@ -159,9 +162,18 @@ export function useWarehouseDashboard() {
           failures.value.push(label)
           if (target) target.value = Array.isArray(target.value) ? [] : { weeks: [], months: [] }
         })
-    await Promise.all([
+    const maestros = [
       guard('Reporte Maestro Monterrey', mty.fetchAll({ force: true })),
       guard('Reporte Maestro CDMX', cdmx.fetchAll({ force: true })),
+    ]
+    if (errorsOnly) {
+      await Promise.all(maestros)
+      loadedAt.value = new Date()
+      loading.value = false
+      return
+    }
+    await Promise.all([
+      ...maestros,
       guard('Última Milla', fetchDeliveries(start, end), deliveries),
       guard('Transferencias', fetchTransfers(start, end), transfers),
       guard('Incidencias con clientes', fetchCustomerIncidentReport({ from: start, to: end }), customerIncidents),

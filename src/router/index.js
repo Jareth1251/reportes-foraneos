@@ -107,6 +107,13 @@ const router = createRouter({
       beforeEnter: guardModuleRoute('tablero-almacen'),
     },
     {
+      path: '/bono-productividad',
+      name: 'bono-productividad',
+      component: () => import('@/views/ProductivityBonusView.vue'),
+      meta: { requiresAuth: true },
+      beforeEnter: guardModuleRoute('bono-productividad'),
+    },
+    {
       path: '/incidencias-clientes',
       name: 'incidencias-clientes',
       component: () => import('@/views/CustomerIncidentsView.vue'),

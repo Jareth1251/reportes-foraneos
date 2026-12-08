@@ -19,6 +19,7 @@ export const MODULE_DEFS = {
   'pantalla-comedor':       { key: 'pantalla-comedor',       icon: '📺', label: 'Pantalla Comedor',           desc: 'Armar la lista de comunicados, cumpleaños y videos de YouTube que se reproducen en la TV del comedor.', color: '#0E7490', bg: '#CFFAFE', border: '#67E8F9' },
   'devoluciones-tienda':    { key: 'devoluciones-tienda',    icon: '↩️', label: 'Devoluciones Tienda',        desc: 'Registrar devoluciones: captura el pedido y QAD trae vendedor, cliente, factura y productos.', color: '#B91C1C', bg: '#FEE2E2', border: '#FCA5A5' },
   'dias-no-laborables':     { key: 'dias-no-laborables',     icon: '📅', label: 'Días no laborables',         desc: 'Paros programados y puentes que aplican a la empresa: esos días no cuentan en los tiempos de turnos y foráneos.', color: '#4338CA', bg: '#E0E7FF', border: '#A5B4FC' },
+  'bono-productividad':     { key: 'bono-productividad',     icon: '🏆', label: 'Bono de Productividad',      desc: 'Errores de surtido de MTY y CDMX por surtidor: quién califica al bono por cometer menos errores.', color: '#A16207', bg: '#FEF9C3', border: '#FDE047' },
   'agentes-almacen':        { key: 'agentes-almacen',        icon: '👤', label: 'Agentes de Almacén',         desc: 'Alta, edición y baja de agentes que surten y despachan pedidos foráneos.',                color: '#455A64', bg: '#ECEFF1', border: '#B0BEC5' },
 }
 
@@ -43,8 +44,10 @@ const DEFAULT_MODULE_KEYS = ['foraneos', ...ALL_REPORTS]
 // Excepciones por usuario (campo `agent`): pisan la tabla de su departamento.
 // dprado es de telemarketing pero está en el depto 008; conserva los reportes
 // que veía antes de que 008 tuviera módulos propios.
+// gleija (cajera 004) además revisa el Bono de Productividad.
 const AGENT_MODULE_KEYS = {
   'dprado': DEFAULT_MODULE_KEYS,
+  'gleija': [...DEPT_MODULE_KEYS['004'], 'bono-productividad'],
 }
 
 export function getModuleKeysForUser(user) {
