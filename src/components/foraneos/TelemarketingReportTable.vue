@@ -2,6 +2,7 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import { normalize } from '@/utils/reportTime'
 import { exportToExcel } from '@/utils/excelExport'
+import { extractTerritoriesArray, norm, safeJsonParse } from '@/utils/indicadoresHelpers'
 
 const props = defineProps({
   dateStart: { type: String, default: '' },
@@ -35,22 +36,86 @@ async function fetchReport() {
   }
 }
 
-onMounted(fetchReport)
+// ── Territorios ───────────────────────────────────────────────────────────
+// El agente_code es la clave de venta (salesPersonId) del territorio en QAD.
+// Se usa el mismo endpoint y la misma caché local que Indicadores.
+const TERR_CACHE_KEY = 'kpi_territories_cache_v1'
+const TERR_CACHE_TTL_MS = 1000 * 60 * 60 * 12
+const territoriesBySeller = ref({})
+
+async function fetchTerritories() {
+  let list = null
+  const cached = safeJsonParse(localStorage.getItem(TERR_CACHE_KEY), null)
+  if (cached?.ts && Array.isArray(cached.data) && cached.data.length && (Date.now() - cached.ts) < TERR_CACHE_TTL_MS) {
+    list = cached.data
+  } else {
+    try {
+      const res = await fetch('/node-api/territories')
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      list = extractTerritoriesArray(await res.json())
+      if (list.length) {
+        try { localStorage.setItem(TERR_CACHE_KEY, JSON.stringify({ ts: Date.now(), data: list })) } catch {}
+      }
+    } catch (err) {
+      console.error('[telemarketing-report] territorios', err)
+      list = []
+    }
+  }
+  // Un agente puede tener más de un territorio: se guardan todos.
+  const map = {}
+  for (const t of list) {
+    const seller = norm(t.salesPersonId)
+    const name = String(t.name || '').trim()
+    if (!seller || !name) continue
+    if (!map[seller]) map[seller] = []
+    if (!map[seller].includes(name)) map[seller].push(name)
+  }
+  territoriesBySeller.value = map
+}
+
+const rowsWithTerritory = computed(() =>
+  rows.value.map((r) => {
+    const list = territoriesBySeller.value[norm(r.agente_code)] || []
+    return { ...r, territorios: list, territorio: list.join(', ') }
+  }),
+)
+
+const NO_TERRITORY = '__none__'
+// Solo los territorios que aparecen en el reporte, no todo el catálogo.
+const territoryOptions = computed(() => {
+  const set = new Set()
+  let hasNone = false
+  for (const r of rowsWithTerritory.value) {
+    if (r.territorios.length) r.territorios.forEach((t) => set.add(t))
+    else hasNone = true
+  }
+  const opts = [...set].sort((a, b) => a.localeCompare(b, 'es')).map((t) => ({ value: t, label: t }))
+  if (hasNone) opts.push({ value: NO_TERRITORY, label: 'Sin territorio' })
+  return opts
+})
+
+onMounted(() => {
+  fetchReport()
+  fetchTerritories()
+})
 watch(() => [props.dateStart, props.dateEnd], fetchReport)
 
 // ── Filtro ────────────────────────────────────────────────────────────────
 const agentFilter = ref('')
+const territoryFilter = ref('')
 
 const filteredRows = computed(() => {
   const q = normalize(agentFilter.value)
-  if (!q) return rows.value
-  return rows.value.filter((r) =>
-    normalize(r.agente || '').includes(q) ||
-    normalize(r.agente_code || '').includes(q),
-  )
+  const terr = territoryFilter.value
+  return rowsWithTerritory.value.filter((r) => {
+    if (terr === NO_TERRITORY && r.territorios.length) return false
+    if (terr && terr !== NO_TERRITORY && !r.territorios.includes(terr)) return false
+    if (!q) return true
+    return normalize(r.agente || '').includes(q) || normalize(r.agente_code || '').includes(q)
+  })
 })
 
-// Se recalcula sobre las filas visibles, así responde al filtro de agente.
+// Se recalcula sobre las filas visibles, así responde a los filtros de agente y territorio.
 const summary = computed(() => {
   const list = filteredRows.value
   return {
@@ -87,6 +152,7 @@ const EXPORT_FIELDS = {
   customer_name: 'Cliente',
   erp_order_id: 'Pedido',
   agente: 'Agente Telemarketing',
+  territorio: 'Territorio',
   estado: 'Estado',
   subtotal: 'Monto sin IVA',
   invoice_id: 'Factura',
@@ -117,6 +183,10 @@ function exportReport() {
         />
         <button v-if="agentFilter" class="btn btn-sm btn-ghost" @click="agentFilter = ''">✕</button>
       </div>
+      <select v-model="territoryFilter" class="select select-bordered select-sm w-56">
+        <option value="">Todos los territorios</option>
+        <option v-for="t in territoryOptions" :key="t.value" :value="t.value">{{ t.label }}</option>
+      </select>
       <div class="ml-auto flex gap-2">
         <button class="btn btn-sm" @click="fetchReport">↻ Actualizar</button>
         <button class="btn btn-sm btn-success" :disabled="filteredRows.length === 0" @click="exportReport">
@@ -152,18 +222,19 @@ function exportReport() {
         <table class="table table-sm w-full">
           <thead class="sticky top-0 bg-base-200 z-10 text-sm font-bold">
             <tr>
-              <th>Cliente</th><th>Pedido</th><th>Agente Telemarketing</th>
+              <th>Cliente</th><th>Pedido</th><th>Agente Telemarketing</th><th>Territorio</th>
               <th>Estado</th><th class="text-right">Monto sin IVA</th><th>Factura</th><th>Paquetería</th><th>Fecha</th>
             </tr>
           </thead>
           <tbody>
             <tr v-if="filteredRows.length === 0">
-              <td colspan="8" class="text-center text-base-content/40">Sin registros.</td>
+              <td colspan="9" class="text-center text-base-content/40">Sin registros.</td>
             </tr>
             <tr v-for="r in filteredRows" :key="r.erp_order_id" class="text-sm">
               <td>{{ r.customer_name || '—' }}</td>
               <td class="tabular-nums whitespace-nowrap">{{ r.erp_order_id || '—' }}</td>
               <td class="whitespace-nowrap">{{ r.agente || '—' }}</td>
+              <td class="whitespace-nowrap">{{ r.territorio || '—' }}</td>
               <td class="whitespace-nowrap" :class="estadoClass(r.estado)">{{ r.estado }}</td>
               <td
                 class="tabular-nums whitespace-nowrap text-right"
