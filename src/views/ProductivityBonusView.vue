@@ -1,17 +1,18 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import ExcelJS from 'exceljs'
 import { useAuthStore } from '@/stores/auth'
 import { SESSION_KEY } from '@/router'
 import { useWarehouseDashboard } from '@/composables/useWarehouseDashboard'
-import { fmtDmy } from '@/utils/warehouseWeek'
+import { fmtDmy, bonusWeekInfo } from '@/utils/warehouseWeek'
 import { fmtInt, fmtPct } from '@/utils/warehouseDashboardHelpers'
 import { REPORT_HEADER_FILL, REPORT_HEADER_FONT, downloadWorkbook } from '@/utils/excelExport'
 
 // Bono de Productividad: los errores de surtido del Tablero de Almacén (MTY y
 // CDMX) vistos por surtidor, para decidir quién califica al bono por cometer
-// menos errores. Solo carga los Reportes Maestros (errorsOnly).
+// menos errores. Solo carga los Reportes Maestros (errorsOnly). La semana del
+// bono va de jueves a miércoles; también se puede medir un rango libre.
 
 const router = useRouter()
 if (!sessionStorage.getItem(SESSION_KEY)) {
@@ -19,7 +20,7 @@ if (!sessionStorage.getItem(SESSION_KEY)) {
 }
 const auth = useAuthStore()
 
-const { week, loading, failures, loadedAt, views, fetchAll, shiftWeek, setWeekFromDate } = useWarehouseDashboard({ errorsOnly: true })
+const { week, loading, failures, loadedAt, views, fetchAll, shiftWeek, setRange } = useWarehouseDashboard({ errorsOnly: true, weekOf: bonusWeekInfo })
 
 const SITES = [
   { key: 'errores', label: 'Monterrey' },
@@ -28,7 +29,15 @@ const SITES = [
 const site = ref('errores')
 const siteLabel = computed(() => SITES.find((s) => s.key === site.value)?.label || '')
 const activeView = computed(() => views.value[site.value])
-const weekTitle = computed(() => `SEM ${week.value.number} (del ${fmtDmy(week.value.start)} al ${fmtDmy(week.value.end)})`)
+const isCustomRange = computed(() => week.value.number == null)
+const periodLabel = computed(() => (isCustomRange.value ? 'Rango libre' : `SEM ${week.value.number}`))
+const weekTitle = computed(() => `${periodLabel.value} (del ${fmtDmy(week.value.start)} al ${fmtDmy(week.value.end)})`)
+
+// Desde / Hasta: se llenan con el periodo cargado y se aplican con el botón.
+const rangeFrom = ref(week.value.start)
+const rangeTo = ref(week.value.end)
+watch(week, (w) => { rangeFrom.value = w.start; rangeTo.value = w.end })
+const rangeChanged = computed(() => rangeFrom.value !== week.value.start || rangeTo.value !== week.value.end)
 
 // Criterio del bono: se ajusta en pantalla, no se guarda.
 const maxErrors = ref(0)
@@ -54,8 +63,8 @@ function cellText(col, row) {
   return value ?? ''
 }
 
-function onDatePick(event) {
-  setWeekFromDate(event.target.value)
+function applyRange() {
+  setRange(rangeFrom.value, rangeTo.value)
 }
 
 function addHeader(ws, labels) {
@@ -80,7 +89,9 @@ async function exportExcel() {
     for (const row of detail.rows) ws.addRow(detail.columns.map((c) => row[c.key] ?? ''))
     ws.columns.forEach((col, i) => { col.width = i === 0 ? 34 : 16 })
   }
-  await downloadWorkbook(wb, `BonoProductividad_SEM${week.value.number}_${week.value.start}.xlsx`)
+  await downloadWorkbook(wb, isCustomRange.value
+    ? `BonoProductividad_${week.value.start}_al_${week.value.end}.xlsx`
+    : `BonoProductividad_SEM${week.value.number}_${week.value.start}.xlsx`)
 }
 
 onMounted(() => fetchAll())
@@ -101,15 +112,18 @@ onMounted(() => fetchAll())
       <div class="flex items-center gap-1">
         <button class="btn btn-sm btn-ghost px-2" :disabled="loading" title="Semana anterior" @click="shiftWeek(-1)">◄</button>
         <div class="text-center min-w-56">
-          <div class="text-sm font-bold text-amber-700 leading-tight">SEM {{ week.number }}</div>
+          <div class="text-sm font-bold text-amber-700 leading-tight">{{ periodLabel }}</div>
           <div class="text-[11px] text-base-content/60 leading-tight">del {{ fmtDmy(week.start) }} al {{ fmtDmy(week.end) }}</div>
         </div>
         <button class="btn btn-sm btn-ghost px-2" :disabled="loading" title="Semana siguiente" @click="shiftWeek(1)">►</button>
       </div>
-      <label class="flex items-center gap-1 text-[11px] text-base-content/60">
-        Ir a la semana del
-        <input type="date" class="input input-bordered input-xs w-36" :value="week.start" :disabled="loading" @change="onDatePick" />
-      </label>
+      <div class="flex items-center gap-1 text-[11px] text-base-content/60">
+        Desde
+        <input v-model="rangeFrom" type="date" class="input input-bordered input-xs w-36" :disabled="loading" />
+        hasta
+        <input v-model="rangeTo" type="date" class="input input-bordered input-xs w-36" :disabled="loading" />
+        <button class="btn btn-xs btn-outline" :disabled="loading || !rangeFrom || !rangeTo || !rangeChanged" @click="applyRange">Aplicar</button>
+      </div>
 
       <div class="join">
         <button
@@ -168,7 +182,7 @@ onMounted(() => fetchAll())
               <input v-model.number="maxErrors" type="number" min="0" class="input input-xs w-16 text-slate-900" />
             </label>
           </div>
-          <div v-if="!eligibility.length" class="px-3 py-6 text-center text-xs text-base-content/50">Sin surtidores en la semana</div>
+          <div v-if="!eligibility.length" class="px-3 py-6 text-center text-xs text-base-content/50">Sin surtidores en el periodo</div>
           <div v-else class="overflow-x-auto max-h-[28rem]">
             <table class="table table-xs table-pin-rows">
               <thead>
@@ -201,7 +215,7 @@ onMounted(() => fetchAll())
         <div class="grid gap-4 xl:grid-cols-2">
           <section v-for="tbl in activeView.tables.slice(1)" :key="tbl.title" class="bg-base-100 rounded-lg shadow-sm overflow-hidden xl:col-span-2">
             <h2 class="px-3 py-2 text-xs font-bold uppercase text-white bg-slate-800">{{ tbl.title }}</h2>
-            <div v-if="!tbl.rows.length" class="px-3 py-6 text-center text-xs text-base-content/50">Sin errores en la semana</div>
+            <div v-if="!tbl.rows.length" class="px-3 py-6 text-center text-xs text-base-content/50">Sin errores en el periodo</div>
             <div v-else class="overflow-x-auto max-h-[28rem]">
               <table class="table table-xs table-pin-rows">
                 <thead>

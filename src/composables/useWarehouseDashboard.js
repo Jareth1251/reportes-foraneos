@@ -115,8 +115,10 @@ function errorsView(rows, errors, totalPedidos) {
 // errorsOnly: solo carga los Reportes Maestros (MTY y CDMX), que es todo lo que
 // necesitan las vistas de errores; lo usa el módulo Bono de Productividad para
 // no pedir Última Milla, transferencias, histórico, etc.
-export function useWarehouseDashboard({ errorsOnly = false } = {}) {
-  const week = ref(weekInfo(toYmd(new Date())))
+// weekOf: cómo se arma la semana a partir de un día (por omisión lunes a
+// domingo; el Bono usa jueves a miércoles).
+export function useWarehouseDashboard({ errorsOnly = false, weekOf = weekInfo } = {}) {
+  const week = ref(weekOf(toYmd(new Date())))
   const mty = useReporteMaestro(ref('3000'), { withAmounts: false })
   const cdmx = useReporteMaestro(ref('3100'), { tiendaOnly: true, withAmounts: false })
   const deliveries = ref([])
@@ -185,13 +187,22 @@ export function useWarehouseDashboard({ errorsOnly = false } = {}) {
   }
 
   function shiftWeek(delta) {
-    week.value = weekInfo(addDays(week.value.start, delta * 7))
+    week.value = weekOf(addDays(week.value.start, delta * 7))
     fetchAll()
   }
 
   function setWeekFromDate(ymd) {
     if (!ymd) return
-    week.value = weekInfo(ymd)
+    week.value = weekOf(ymd)
+    fetchAll()
+  }
+
+  // Rango libre (sin número de semana): solo tiene sentido con errorsOnly, las
+  // vistas por día del Tablero suponen 7 días.
+  function setRange(start, end) {
+    if (!start || !end) return
+    const [from, to] = start <= end ? [start, end] : [end, start]
+    week.value = { ...weekOf(from), start: from, end: to, number: null }
     fetchAll()
   }
 
@@ -447,5 +458,5 @@ export function useWarehouseDashboard({ errorsOnly = false } = {}) {
     }
   })
 
-  return { week, days, loading, failures, loadedAt, views, fetchAll, shiftWeek, setWeekFromDate, registerWeek, registering }
+  return { week, days, loading, failures, loadedAt, views, fetchAll, shiftWeek, setWeekFromDate, setRange, registerWeek, registering }
 }

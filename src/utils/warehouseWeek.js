@@ -47,6 +47,18 @@ export function weekInfo(anyYmd) {
   return { start, end, number: weekNumber(start), year: thursday.getFullYear(), month: thursday.getMonth() + 1 }
 }
 
+// Semana del Bono de Productividad: de jueves a miércoles. Lleva el número
+// (y año/mes) de la semana de lunes a domingo en que cae su miércoles, así la
+// del 03/12/2026 al 09/12/2026 es la SEM 49, como la cuenta almacén.
+export function bonusWeekInfo(anyYmd) {
+  const date = parseYmd(anyYmd)
+  const offset = (date.getDay() + 3) % 7
+  const start = addDays(anyYmd, -offset)
+  const end = addDays(start, 6)
+  const { number, year, month } = weekInfo(end)
+  return { start, end, number, year, month }
+}
+
 export function weekDays(mondayYmd) {
   return Array.from({ length: 7 }, (_, i) => addDays(mondayYmd, i))
 }
