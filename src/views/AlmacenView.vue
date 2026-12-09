@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRouter }        from 'vue-router'
 import { useAuthStore }     from '@/stores/auth'
 import { useForaneosStore } from '@/stores/foraneos'
@@ -18,7 +18,7 @@ import IncidentModal        from '@/components/almacen/IncidentModal.vue'
 const auth  = useAuthStore()
 const store = useForaneosStore()
 
-// ── Tema claro / oscuro ────────────────────────────────────────────────
+
 const THEME_KEY = 'foraneos_theme'
 const isDark    = ref(false)
 
@@ -32,6 +32,34 @@ function toggleTheme() {
   isDark.value = !isDark.value
   applyTheme(isDark.value)
 }
+// ── pedidos estancados ────────────────────────────────────────
+const STALL_HOURS = 4
+const STALL_MS    = STALL_HOURS * 60 * 60 * 1000
+
+function isStalled(order) {
+
+  if (!onlyDomicilio.value) return false
+
+  const st = String(order?.status || '').toLowerCase()
+  if (st === 'entregado' || st === 'cancelado') return false
+  const start = getStatusStartTime(order)
+  if (!start) return false
+  return (nowTick.value - new Date(start).getTime()) >= STALL_MS
+}
+function stalledMs(order) {
+  const start = getStatusStartTime(order)
+  if (!start) return 0
+  return Math.max(0, Date.now() - new Date(start).getTime())
+}
+const stalledCount = computed(() =>
+  store.orders.filter(isStalled).length
+)
+
+const stalledOrders = computed(() =>
+  store.orders
+    .filter(isStalled)
+    .sort((a, b) => stalledMs(b) - stalledMs(a))
+)
 
 onMounted(() => {
   
@@ -56,7 +84,7 @@ if (typeof window !== 'undefined' && window.matchMedia) {
 }
 
 // ── Estado del módulo ──────────────────────────────────────────────────
-// Gerencia (001/002) entra a este módulo solo para visibilidad, no para operar el almacén.
+
 const isViewOnly = computed(() => {
   const deptId = String(auth.user?.departmentId ?? auth.user?.department_id ?? '').trim()
   return ['001', '002'].includes(deptId)
@@ -68,6 +96,7 @@ const activeCarrier = ref(null)
 const onlyDomicilio = ref(false)
 const toast         = ref(null)
 const printViewRef  = ref(null)
+const showStalledOnly = ref(false)
 
 // ── Estado de modales ──────────────────────────────────────────────────
 const surtidorModal    = ref(null)
@@ -229,14 +258,24 @@ function getOrdersForBucket(bucket) {
 }
 
 const activeTab      = computed(() => STATUS_TABS.value.find(t => t.bucket === activeStatus.value))
-const visibleOrders  = computed(() => {
+const visibleOrders = computed(() => {
   if (!activeStatus.value) return []
-  return getOrdersForBucket(activeStatus.value).sort((a, b) => {
+  let list = getOrdersForBucket(activeStatus.value)
+  if (showStalledOnly.value) list = list.filter(isStalled)
+  return list.sort((a, b) => {
     const pa = isPendiente(a) ? 0 : 1, pb = isPendiente(b) ? 0 : 1
     if (pa !== pb) return pa - pb
+    const sa = isStalled(a) ? 0 : 1, sb = isStalled(b) ? 0 : 1
+    if (sa !== sb) return sa - sb
     return new Date(a.created_at) - new Date(b.created_at)
   })
 })
+const nowTick = ref(Date.now())
+let tickId
+onMounted(() => {
+  tickId = setInterval(() => (nowTick.value = Date.now()), 60_000)
+})
+onUnmounted(() => clearInterval(tickId))
 
 // ── Agentes ────────────────────────────────────────────────────────────
 async function loadAgents() {
@@ -361,6 +400,7 @@ async function handlePrint(order) {
 
 
     <div class="navbar bg-base-100 shadow-sm px-3 sticky top-0 z-30 gap-2 flex-wrap">
+    
 
 
       <div class="flex items-center gap-2 flex-shrink-0">
@@ -453,7 +493,26 @@ async function handlePrint(order) {
     </div>
     <div class="p-4">
 
-      <!-- Error -->
+
+      <!-- Banner: pedidos estancados (solo domicilio) -->
+      <div
+        v-if="stalledCount > 0"
+        role="alert"
+        class="alert mb-4 text-sm"
+        style="background:#FFF3E0;border:1px solid #FFB74D;color:#E65100;"
+      >
+        <span>⚠️ <strong>{{ stalledCount }}</strong> pedido(s) llevan más de {{ STALL_HOURS }} h sin avanzar.</span>
+        <button
+          v-if="onlyDomicilio"
+          class="btn btn-ghost btn-xs ml-auto"
+          @click="showStalledOnly = !showStalledOnly"
+        >
+          {{ showStalledOnly ? 'Ver todos' : 'Ver solo estancados' }}
+        </button>
+      </div>
+
+
+
       <div v-if="store.error" role="alert" class="alert alert-error mb-4 text-sm">
         <span>{{ store.error }}</span>
         <button class="btn btn-ghost btn-xs ml-auto" @click="store.clearError()">✕</button>
@@ -487,40 +546,41 @@ async function handlePrint(order) {
           {{ tab.icon }} {{ tab.label }} ({{ getOrdersForBucket(tab.bucket).length }})
         </button>
       </div>
-
-      <!-- Skeleton -->
+    
       <div v-if="store.loading && store.orders.length === 0"
            style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:20px;">
         <div v-for="n in 4" :key="n" class="animate-pulse"
              style="background:#f0f0f0;border-radius:8px;height:250px;"></div>
       </div>
 
-      <!-- Grid de pedidos (todos los buckets excepto entregado) -->
+      <!-- Grid de pedidos-->
       <div v-else-if="activeStatus && activeStatus !== 'entregado'"
            style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:20px;">
         <OrderCard
-          v-for="order in visibleOrders"
-          :key="order.id"
-          :order="order"
-          :bucket="activeStatus"
-          :badge-color="activeTab?.color ?? '#00897B'"
-          :badge-text-color="activeTab?.textColor ?? '#fff'"
-          :pendiente="isPendiente(order)"
-          :turno="getTurno(order)"
-          :elapsed="timeSince(getStatusStartTime(order))"
-          :action-loading="store.actionLoading === order.id"
-          :guia-label="guiaLabel(order)"
-          :read-only="isViewOnly"
-          @assign-surtidor="openSurtidor"
-          @mark-surtido="confirmMarkSurtido"
-          @assign-despachador="openDespachador"
-          @assign-empacador="openEmpacador"
-          @enviar="openEnviar"
-          @deliver="openDeliver"
-          @open-guia="order => guiaModal = { order }"
-          @return="openReturn"
-          @print="handlePrint"
-        />
+            v-for="order in visibleOrders"
+            :key="order.id"
+            :order="order"
+            :bucket="activeStatus"
+            :badge-color="activeTab?.color ?? '#00897B'"
+            :badge-text-color="activeTab?.textColor ?? '#fff'"
+            :pendiente="isPendiente(order)"
+            :turno="getTurno(order)"
+            :elapsed="timeSince(getStatusStartTime(order))"
+            :stalled="isStalled(order)"                  
+            :stalled-hours="STALL_HOURS"                   
+            :action-loading="store.actionLoading === order.id"
+            :guia-label="guiaLabel(order)"
+            :read-only="isViewOnly"
+            @assign-surtidor="openSurtidor"
+            @mark-surtido="confirmMarkSurtido"
+            @assign-despachador="openDespachador"
+            @assign-empacador="openEmpacador"
+            @enviar="openEnviar"
+            @deliver="openDeliver"
+            @open-guia="order => guiaModal = { order }"
+            @return="openReturn"
+            @print="handlePrint"
+          />
         <div v-if="visibleOrders.length === 0 && !store.loading"
              style="grid-column:1/-1;text-align:center;color:#aaa;padding:40px 0;font-style:italic;">
           Sin pedidos en este estatus

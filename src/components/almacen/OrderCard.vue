@@ -10,6 +10,8 @@ defineProps({
   actionLoading: { type: Boolean, default: false },
   guiaLabel:     { type: String,  default: 'Guía'   },
   readOnly:      { type: Boolean, default: false },
+  stalled:      { type: Boolean, default: false },
+  stalledHours: { type: Number,  default: 4 },
 })
 
 defineEmits([
@@ -35,10 +37,21 @@ function erpGroups(order) {
     <div class="flex justify-between items-center mb-2">
       <div :class="['turno-badge', pendiente ? 'pend' : '']" :style="`background-color:${badgeColor};color:${badgeTextColor};`">
         <span v-if="pendiente" class="pending-badge pending-blink">PENDIENTE</span>
+          
         <span>Turno {{ turno }}</span>
       </div>
       <div class="text-base-content font-bold text-sm">⏱ {{ elapsed }}</div>
+
     </div>
+      <span
+          v-if="stalled"
+          class="badge badge-warning gap-1 font-bold"
+          :title="`Sin avance por más de ${stalledHours} horas`"
+          style="background:#FF9800;color:#fff;border:none;"
+        >
+          ⚠️ +{{ stalledHours }}h
+        </span>
+             
 
     <!-- Datos del pedido -->
     <h3 class="font-bold text-base text-base-content m-0 mb-1">{{ order.customer_name || 'Sin cliente' }}</h3>
