@@ -1,17 +1,18 @@
-<script setup>
-defineProps({
-  order:         { type: Object,  required: true },
-  bucket:        { type: String,  required: true },
-  badgeColor:    { type: String,  default: '#00897B' },
-  badgeTextColor:{ type: String,  default: '#fff'    },
-  pendiente:     { type: Boolean, default: false },
-  turno:         { type: [Number, String], default: '—' },
-  elapsed:       { type: String,  default: '—' },
-  actionLoading: { type: Boolean, default: false },
-  guiaLabel:     { type: String,  default: 'Guía'   },
-  readOnly:      { type: Boolean, default: false },
-  stalled:      { type: Boolean, default: false },
-  stalledHours: { type: Number,  default: 4 },
+  <script setup>
+ defineProps({
+  order:          { type: Object,  required: true },
+  bucket:         { type: String,  required: true },
+  badgeColor:     { type: String,  default: '#00897B' },
+  badgeTextColor: { type: String,  default: '#fff'    },
+  pendiente:      { type: Boolean, default: false },
+  turno:          { type: [Number, String], default: '—' },
+  elapsed:        { type: String,  default: '—' },
+  actionLoading:  { type: Boolean, default: false },
+  guiaLabel:      { type: String,  default: 'Guía'   },
+  readOnly:       { type: Boolean, default: false },
+  stalled:        { type: Boolean, default: false },
+  stalledHours:   { type: Number,  default: 4 },
+  esDomicilio:    { type: Boolean, default: false }, 
 })
 
 defineEmits([
@@ -65,18 +66,18 @@ function erpGroups(order) {
     <p class="my-1 text-base-content"><b>Paquetería:</b> {{ order.carrier || '—' }}</p>
     <p class="my-1 text-base-content">📦 <b>Piezas:</b> {{ order.quantity_total || '—' }}</p>
 
-    <!-- Surtidor badge -->
+   
     <div v-if="bucket !== 'facturado' && (order.surtidor_name || order.assigned_to_name)"
          class="mt-1.5 inline-block bg-success/15 text-success rounded-xl px-2.5 py-0.5 text-xs font-semibold">
       👷 {{ order.surtidor_name || order.assigned_to_name }}
     </div>
 
-    <!-- Despachador -->
+   
     <div v-if="bucket === 'surtido'" class="mt-1.5 flex items-center gap-2 text-base-content">
       <span><b>Despachador:</b> {{ order.despachador_name || order.dispatcher_name || 'No asignado' }}</span>
     </div>
 
-    <!-- Empacado por -->
+
     <p v-if="bucket === 'empacando' || bucket === 'enviado'" class="my-1 text-base-content">
       <b>Empacado por:</b> {{ order.packed_by_name || 'Sin agente' }}
     </p>
@@ -126,7 +127,7 @@ function erpGroups(order) {
         📦 Empacar
       </button>
 
-      <button v-if="!readOnly && bucket === 'empacando'"
+      <button v-if="!readOnly && bucket === 'empacando' && !esDomicilio"
               :disabled="actionLoading"
               @click="$emit('enviar', order)"
               class="btn btn-sm border-none text-white"
@@ -135,7 +136,7 @@ function erpGroups(order) {
         🚚 Enviar
       </button>
 
-      <button v-if="!readOnly && bucket === 'enviado'"
+      <button v-if="!readOnly && bucket === 'enviado' && !esDomicilio"
               :disabled="actionLoading"
               @click="$emit('deliver', order)"
               class="btn btn-sm border-none text-white"
@@ -143,6 +144,10 @@ function erpGroups(order) {
         <span v-if="actionLoading" class="loading loading-spinner loading-xs"></span>
         ✅ Entregado
       </button>
+      <span v-if="bucket === 'enviado' && esDomicilio"
+            class="badge badge-info badge-sm">
+        🚚 En camino (Última Milla)
+      </span>
 
       <button @click="$emit('print', order)"
               class="btn btn-sm border-none text-white"
@@ -204,7 +209,7 @@ function erpGroups(order) {
   align-items: center;
 }
 
-/* Modo claro: forzamos colores legibles */
+
 html[data-theme='light'] .erp-badge {
   background: #E3F2FD;
   color: #0D47A1;
