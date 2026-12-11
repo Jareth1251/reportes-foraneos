@@ -604,7 +604,8 @@ async function handlePrint(order) {
               <strong>Comentario:</strong><div class="comment-text">{{ order.advisor_comment }}</div>
             </div>
             <p style="margin:4px 0;">📦 <strong>Empacado por:</strong> {{ order.packed_by_name || 'No disponible' }}</p>
-            <p style="margin:4px 0;">✔️ <strong>Entregado por:</strong> {{ order.delivered_by_name || 'No disponible' }}</p>
+            <p style="margin:4px 0;">✔️ <strong>Entregado por:</strong> {{order.ultima_milla.driver_name || 'No disponible' }}</p>
+            <p style="margin:4px 0;">✔️ <strong>Recibido por:</strong> {{ order.delivered_by_name || 'No disponible' }}</p>
             <p style="margin:4px 0;">🕒 <strong>Entregado el:</strong> {{ fmtFecha(order.delivered_at) }}</p>
           </div>
           <p v-if="visibleOrders.length === 0" style="color:#888;font-style:italic;">Sin entregados hoy.</p>

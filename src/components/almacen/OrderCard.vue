@@ -172,11 +172,13 @@ function erpGroups(order) {
         🚚 En camino (Última Milla)
       </span>
 
-      <button @click="$emit('print', order)"
-              class="btn btn-sm border-none text-white"
-              style="background-color:#1976d2;">
-        🖨️ Imprimir
-      </button>
+<button
+  v-if="!readOnly && (bucket === 'facturado' || bucket === 'asignar-surtidor')"
+  @click="$emit('print', order)"
+  class="btn btn-sm border-none text-white"
+  style="background-color:#1976d2;">
+  🖨️ Imprimir
+</button>
 
       <button @click="$emit('open-guia', order)"
               class="btn btn-sm border-none text-white"
