@@ -135,6 +135,29 @@ function erpGroups(order) {
         <span v-if="actionLoading" class="loading loading-spinner loading-xs"></span>
         🚚 Enviar
       </button>
+      <template v-if="bucket === 'empacando' && esDomicilio">
+        <span
+          v-if="order.ultima_milla?.assigned"
+          class="inline-flex items-center gap-1 mt-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold"
+          style="background:#E8F5E9;color:#1B5E20;border:1px solid #A5D6A7;"
+          :title="`Ruta ${order.ultima_milla.route_code}`"
+        >
+          Asignado
+          <span v-if="order.ultima_milla.status_label" style="opacity:.75;">
+            — {{ order.ultima_milla.status_label }}
+          </span>
+          <span v-if="order.ultima_milla.driver_name" style="opacity:.75;">
+            ({{ order.ultima_milla.driver_name }})
+          </span>
+        </span>
+        <span
+          v-else
+          class="inline-flex items-center gap-1 mt-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold"
+          style="background:#FFF3E0;color:#E65100;border:1px solid #FFCC80;"
+        >
+          ⏳ Por asignar, en última milla
+        </span>
+      </template>
 
       <button v-if="!readOnly && bucket === 'enviado' && !esDomicilio"
               :disabled="actionLoading"
