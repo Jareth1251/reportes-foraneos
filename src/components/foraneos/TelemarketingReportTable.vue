@@ -18,10 +18,12 @@ const agentsFailed = ref([])
 const customersPending = ref(0)
 const loading = ref(false)
 const errored = ref(false)
+const errorMessage = ref('')
 
 async function fetchReport() {
   loading.value = true
   errored.value = false
+  errorMessage.value = ''
   try {
     const { data } = await api.get('/foraneos/telemarketing-report', {
       params: { from: props.dateStart, to: props.dateEnd },
@@ -34,6 +36,8 @@ async function fetchReport() {
     rows.value = []
     customersPending.value = 0
     errored.value = true
+    // 422: rango de más de 31 días (o fechas inválidas); el back manda el motivo.
+    if (err?.response?.status === 422) errorMessage.value = err.response.data?.message || ''
   } finally {
     loading.value = false
   }
@@ -187,7 +191,7 @@ function exportReport() {
     </div>
 
     <div v-else-if="errored" class="text-error py-6">
-      No se pudo generar el reporte. Revisa la conexión con QAD e intenta de nuevo.
+      {{ errorMessage || 'No se pudo generar el reporte. Revisa la conexión con QAD e intenta de nuevo.' }}
     </div>
 
     <div v-else class="card bg-base-100 shadow overflow-hidden">
