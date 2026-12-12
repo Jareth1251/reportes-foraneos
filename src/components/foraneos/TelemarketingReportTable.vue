@@ -15,7 +15,6 @@ const props = defineProps({
 // El territorio de cada venta es el territorio actual del cliente del pedido.
 const rows = ref([])
 const agentsFailed = ref([])
-const customersPending = ref(0)
 const loading = ref(false)
 const errored = ref(false)
 const errorMessage = ref('')
@@ -30,11 +29,9 @@ async function fetchReport() {
     })
     rows.value = Array.isArray(data?.rows) ? data.rows : []
     agentsFailed.value = Array.isArray(data?.agents_failed) ? data.agents_failed : []
-    customersPending.value = Number(data?.customers_pending) || 0
   } catch (err) {
     console.error('[telemarketing-report]', err)
     rows.value = []
-    customersPending.value = 0
     errored.value = true
     // 422: rango de más de 31 días (o fechas inválidas); el back manda el motivo.
     if (err?.response?.status === 422) errorMessage.value = err.response.data?.message || ''
@@ -62,7 +59,7 @@ const territoryOptions = computed(() => {
 
 function territoryTitle(r) {
   const own = (r.agente_territorios || []).join(', ') || 'ninguno'
-  if (!r.customer_id) return `Cliente aún no consultado en QAD (se actualiza cada 30 min). Territorios del agente: ${own}`
+  if (!r.customer_id) return `Territorio pendiente. Territorios del agente: ${own}`
   if (!r.territorio) return `El cliente ${r.customer_id} no tiene territorio en QAD. Territorios del agente: ${own}`
   return r.territorio_del_agente
     ? `Cliente ${r.customer_id}`
@@ -179,11 +176,6 @@ function exportReport() {
 
     <div v-if="agentsFailed.length" class="mb-3 text-xs text-amber-600">
       ⚠ No se pudo consultar QAD para: {{ agentsFailed.join(', ') }}
-    </div>
-
-    <div v-if="!loading && customersPending" class="mb-3 text-xs text-base-content/60">
-      {{ customersPending }} pedido(s) aún sin territorio: el cliente de los pedidos nuevos se consulta en QAD
-      cada 30 minutos.
     </div>
 
     <div v-if="loading" class="flex justify-center py-16">
