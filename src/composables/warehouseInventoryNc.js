@@ -34,7 +34,7 @@ export function inventoryView(inventory) {
     for (const ws of weeks) {
       const data = group.locations.map((loc) => {
         const row = rows.find((r) => r.week_start === ws && r.site === group.site && String(r.location).toUpperCase() === loc)
-        return { key: loc, monto: num(row?.cost_total), piezas: num(row?.quantity) }
+        return row ? { key: loc, monto: num(row.cost_total), piezas: num(row.quantity) } : { key: loc, monto: null, piezas: null }
       })
       const totals = inventoryTotals(rows, group.site, group.locations, ws)
       tables.push(table(
@@ -43,8 +43,8 @@ export function inventoryView(inventory) {
         withTotal(data, ['monto', 'piezas'], 'Total general'),
         [
           { key: 'key', label: '' },
-          { key: 'monto', label: 'Monto', format: fmtMoney2 },
-          { key: 'piezas', label: 'Piezas', format: fmtPieces },
+          { key: 'monto', label: 'Monto', format: (v) => (v === null ? '—' : fmtMoney2(v)) },
+          { key: 'piezas', label: 'Piezas', format: (v) => (v === null ? '—' : fmtPieces(v)) },
         ],
       ))
     }
@@ -58,12 +58,20 @@ export function inventoryView(inventory) {
       )
     }
   }
+  // Ubicaciones de la lista que no vinieron en la foto de QAD de la semana elegida
+  // (inventories/read no regresa MTYTMP, MEXTEMP ni CONSIGNA): se marcan con "—".
+  const missing = current
+    ? INVENTORY_LOCATIONS.flatMap((g) => g.locations
+      .filter((loc) => !rows.some((r) => r.week_start === current && r.site === g.site && String(r.location).toUpperCase() === loc))
+      .map((loc) => `${loc} (${g.site})`))
+    : []
+  const currentHasData = current && rows.some((r) => r.week_start === current)
   const takenAt = current ? inventoryTotals(rows, '3000', INVENTORY_LOCATIONS[0].locations, current).takenAt : null
   return {
     cards,
     tables,
     tableGrid: 'xl:grid-cols-3',
-    note: `Monto = existencia × costo de QAD; piezas = existencia (disponible y no disponible). La foto de la semana en curso se toma de QAD todas las noches a las 21:00${takenAt ? ` (última: ${new Date(takenAt.replace(' ', 'T')).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' })})` : ''}; al cerrar la semana queda la del domingo.`,
+    note: `${currentHasData && missing.length ? `Sin dato de QAD esta semana: ${missing.join(', ')} (la API de inventario no las regresa; "—" no es cero). ` : ''}Monto = existencia × costo de QAD; piezas = existencia que regresa QAD. La foto de la semana en curso se toma de QAD todas las noches a las 21:00${takenAt ? ` (última: ${new Date(takenAt.replace(' ', 'T')).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' })})` : ''}; al cerrar la semana queda la del domingo.`,
   }
 }
 
