@@ -454,7 +454,7 @@ export function useWarehouseDashboard({ errorsOnly = false, weekOf = weekInfo } 
       },      incidencias,
       devoluciones,
       historico: historyView(history.value, week.value),
-      ...productivityViews(mtyRows.value, days.value),
+      ...productivityViews(mtyRows.value, days.value, week.value),
     }
   })
 

@@ -1,4 +1,4 @@
-import { dayLabel } from '@/utils/warehouseWeek'
+import { dayLabel, fmtDmy } from '@/utils/warehouseWeek'
 import { norm, num, isWorked, fmtInt, groupBy, withTotal, table } from '@/utils/warehouseDashboardHelpers'
 import { SURTIDO_TIME_CRITERIA, CUSTOMER_TIME_EXCLUDE_PAUSED, EXCLUDED_STAFF_NAMES } from '@/config/warehouseDashboard'
 
@@ -192,13 +192,20 @@ function surtidoTimesView(rows, days) {
 }
 
 // --- TIEMPO TOTAL CLIENTE (tienda) ------------------------------------------
+// Réplica de la hoja "TIEMPO TOTAL CLIENTE" del Reporte de Productividad:
+// solo Área = Tienda y Estado Final = Entregado; sin los que estuvieron en
+// pausa (CUSTOMER_TIME_EXCLUDE_PAUSED, el "SI" del Excel); un renglón por
+// número de pedido. Tiempo total cliente = "Tiempo en Tienda" (llegó → se
+// entregó); las demás columnas son el promedio de cada etapa del maestro.
 
-const STAGES = [
-  { key: 'tiempo_atencion_almacen', label: 'Atención por almacén' },
-  { key: 'tiempo_surtir', label: 'Surtir' },
-  { key: 'tiempo_entregar', label: 'Entregar' },
-  { key: 'tiempo_entrega', label: 'De entrega' },
-  { key: 'tiempo_almacen', label: 'En almacén' },
+const CUSTOMER_STAGES = [
+  { key: 'tiempo_tienda', label: 'Tiempo total cliente (en tienda)' },
+  { key: 'tiempo_atencion_almacen', label: 'Tiempo para atención por almacén' },
+  { key: 'tiempo_surtir', label: 'Tiempo para surtir' },
+  { key: 'tiempo_entregar', label: 'Tiempo para entregar' },
+  { key: 'tiempo_entrega', label: 'Tiempo de entrega' },
+  { key: 'tiempo_almacen', label: 'Tiempo en almacén' },
+  { key: 'tiempo_total', label: 'Tiempo total' },
 ]
 
 const RANGES = [
@@ -209,59 +216,86 @@ const RANGES = [
   { key: 'Más de 2 h', max: Infinity },
 ]
 
-function customerTimeView(rows, days) {
+const FULL_DAY_NAMES = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo']
+
+// Minutos → "h:mm:ss", como el formato de tiempo del Excel.
+function fmtHms(minutes) {
+  if (minutes === null || minutes === undefined) return '—'
+  const total = Math.round(Math.abs(minutes) * 60)
+  const h = Math.floor(total / 3600)
+  const m = String(Math.floor((total % 3600) / 60)).padStart(2, '0')
+  const s = String(total % 60).padStart(2, '0')
+  return `${minutes < 0 ? '-' : ''}${h}:${m}:${s}`
+}
+
+function customerTimeView(rows, days, week) {
+  const tiendaRows = rows.filter((r) => r.area === 'Tienda')
   const base = uniqueByOrder(
-    rows.filter((r) => r.area === 'Tienda' && norm(r.status_label) === 'entregado')
-  )
-    .filter((r) => !CUSTOMER_TIME_EXCLUDE_PAUSED || !(hmsMinutes(r.tiempo_pausado) > 0))
-    .map((r) => ({ row: r, minutes: hmsMinutes(r.tiempo_tienda) }))
-    .filter((b) => b.minutes !== null && b.minutes >= 0)
+    tiendaRows
+      .filter((r) => norm(r.status_label) === 'entregado')
+      .filter((r) => !CUSTOMER_TIME_EXCLUDE_PAUSED || !(hmsMinutes(r.tiempo_pausado) > 0))
+  ).filter((r) => hmsMinutes(r.tiempo_tienda) !== null)
 
-  const avgOf = (list) => average(list.map((b) => b.minutes))
-  const isMayoreo = (b) => b.row.clasificacion === 'Mayoreo'
-
-  const stageAvg = (key) => average(base.map((b) => hmsMinutes(b.row[key])).filter((v) => v !== null && v >= 0))
+  const avgOf = (list, key = 'tiempo_tienda') => average(list.map((r) => hmsMinutes(r[key])).filter((v) => v !== null))
+  const stageAverages = (list) => Object.fromEntries(CUSTOMER_STAGES.map((s) => [s.key, avgOf(list, s.key)]))
+  const isMayoreo = (r) => r.clasificacion === 'Mayoreo'
+  const menudeo = base.filter((r) => !isMayoreo(r))
+  const mayoreo = base.filter(isMayoreo)
+  const weekAvg = stageAverages(base)
 
   const perDay = days
     .map((d) => {
-      const list = base.filter((b) => b.row.fecha === d)
-      return {
-        key: dayLabel(d),
-        pedidos: list.length,
-        promedio: avgOf(list),
-        menudeo: avgOf(list.filter((b) => !isMayoreo(b))),
-        mayoreo: avgOf(list.filter(isMayoreo)),
-      }
+      const list = base.filter((r) => r.fecha === d)
+      return { key: fmtDmy(d), dia: FULL_DAY_NAMES[(new Date(`${d}T12:00:00`).getDay() + 6) % 7], pedidos: list.length, ...stageAverages(list) }
     })
     .filter((r, i) => i < 6 || r.pedidos > 0)
-  perDay.push({
-    key: 'Semana',
-    _total: true,
-    pedidos: base.length,
-    promedio: avgOf(base),
-    menudeo: avgOf(base.filter((b) => !isMayoreo(b))),
-    mayoreo: avgOf(base.filter(isMayoreo)),
-  })
+  if (base.length) perDay.push({ key: 'Total general', dia: '', _total: true, pedidos: base.length, ...weekAvg })
 
   let prev = 0
   const distribution = RANGES.map((range) => {
-    const count = base.filter((b) => b.minutes >= prev && b.minutes < range.max).length
+    const count = base.filter((r) => {
+      const m = hmsMinutes(r.tiempo_tienda)
+      return m >= prev && m < range.max
+    }).length
     prev = range.max
     return { key: range.key, pedidos: count, pct: base.length ? count / base.length : 0 }
   })
 
+  const countStatus = (status) => tiendaRows.filter((r) => norm(r.status_label) === status).length
+
   return {
     cards: [
-      { label: 'Tiempo total cliente', value: fmtMin(avgOf(base)), sub: `promedio de ${fmtInt(base.length)} pedidos entregados` },
-      ...STAGES.map((s) => ({ label: s.label, value: fmtMin(stageAvg(s.key)) || '—', sub: 'promedio' })),
+      { label: 'Pedidos considerados', value: fmtInt(base.length), sub: 'tienda entregados, sin pausa' },
+      ...CUSTOMER_STAGES.map((s) => ({ label: s.label, value: fmtHms(weekAvg[s.key]), sub: 'promedio' })),
+      { label: 'Tiempo total mediana', value: fmtHms(median(base.map((r) => hmsMinutes(r.tiempo_tienda)))), sub: 'tiempo en tienda' },
+      { label: 'Promedio menudeo', value: fmtHms(avgOf(menudeo)), sub: `${fmtInt(menudeo.length)} pedidos` },
+      { label: 'Promedio mayoreo', value: fmtHms(avgOf(mayoreo)), sub: `${fmtInt(mayoreo.length)} pedidos (más de 20 piezas)` },
+      { label: 'Tienda cancelados', value: fmtInt(countStatus('cancelado')), sub: 'no se cuentan' },
+      { label: 'Tienda pausados', value: fmtInt(countStatus('pausado')), sub: 'no se cuentan' },
     ],
     tables: [
-      table('Tiempo en tienda por día (llegó → se entregó)', 'Día', perDay, [
+      table('Indicadores de tiempo total cliente por día', 'Fecha', perDay, [
         { key: 'key', label: '' },
-        { key: 'pedidos', label: 'Pedidos', format: fmtInt, bar: true },
-        { key: 'promedio', label: 'Promedio', format: fmtMin },
-        { key: 'menudeo', label: 'Menudeo', format: fmtMin },
-        { key: 'mayoreo', label: 'Mayoreo', format: fmtMin },
+        { key: 'dia', label: 'Día' },
+        { key: 'pedidos', label: 'Pedidos', format: fmtInt },
+        ...CUSTOMER_STAGES.map((s) => ({ key: s.key, label: s.label, format: fmtHms, time: true })),
+      ]),
+      table('Tiempo total cliente promedio por semana', 'Semana', base.length ? [{
+        key: week?.number ? `SEM ${week.number}` : 'Rango',
+        del: fmtDmy(days[0]),
+        al: fmtDmy(days[days.length - 1]),
+        pedidos: base.length,
+        promedio: weekAvg.tiempo_tienda,
+        menudeo: avgOf(menudeo),
+        mayoreo: avgOf(mayoreo),
+      }] : [], [
+        { key: 'key', label: '' },
+        { key: 'del', label: 'Del' },
+        { key: 'al', label: 'Al' },
+        { key: 'pedidos', label: 'Pedidos', format: fmtInt },
+        { key: 'promedio', label: 'Tiempo promedio', format: fmtHms, time: true },
+        { key: 'menudeo', label: 'Prom. menudeo', format: fmtHms, time: true },
+        { key: 'mayoreo', label: 'Prom. mayoreo', format: fmtHms, time: true },
       ]),
       table('Distribución del tiempo en tienda', 'Rango', distribution, [
         { key: 'key', label: '' },
@@ -269,12 +303,13 @@ function customerTimeView(rows, days) {
         { key: 'pct', label: '%', format: (v) => `${(num(v) * 100).toFixed(1)}%` },
       ]),
     ],
+    note: 'Solo Área = Tienda y Estado Final = Entregado (no cuenta cancelados, pausados ni pedidos sin entregar). Pedidos repetidos se cuentan una sola vez. Tiempo total cliente = "Tiempo en Tienda" del maestro (de "Llegó" a "Se Entregó").',
   }
 }
 
 // --- entrada ----------------------------------------------------------------
 
-export function productivityViews(rows, days) {
+export function productivityViews(rows, days, week) {
   const worked = rows.filter(isWorked)
   const packing = worked.filter((r) => PACKING_AREAS.includes(r.area))
   const counter = worked.filter((r) => COUNTER_AREAS.includes(r.area))
@@ -297,7 +332,7 @@ export function productivityViews(rows, days) {
       ],
     },
     tiemposSurtido: surtidoTimesView(rows, days),
-    tiempoCliente: customerTimeView(rows, days),
+    tiempoCliente: customerTimeView(rows, days, week),
   }
 }
 

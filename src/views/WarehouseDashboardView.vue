@@ -117,7 +117,13 @@ async function exportExcel() {
       const head = ws.addRow(tbl.columns.map((c) => c.label))
       head.eachCell((c) => { c.fill = REPORT_HEADER_FILL; c.font = REPORT_HEADER_FONT })
       for (const row of tbl.rows) {
-        const excelRow = ws.addRow(tbl.columns.map((c) => row[c.key] ?? ''))
+        // Columnas de tiempo (minutos) → fracción de día con formato h:mm:ss, como el Excel.
+        const excelRow = ws.addRow(tbl.columns.map((c) => {
+          const value = row[c.key]
+          if (c.time) return value === null || value === undefined ? '' : value / 1440
+          return value ?? ''
+        }))
+        tbl.columns.forEach((c, i) => { if (c.time) excelRow.getCell(i + 1).numFmt = '[h]:mm:ss' })
         if (row._total) excelRow.font = { bold: true }
       }
       ws.addRow([])
