@@ -38,7 +38,7 @@ export function useWarehouseDashboard({ errorsOnly = false, weekOf = weekInfo } 
   const customerIncidents = ref([])
   const storeReturns = ref([])
   const history = ref({ weeks: [], months: [] })
-  const inventory = ref({ weeks: [], rows: [] })
+  const inventory = ref({ weeks: [], rows: [], latest: null })
   const creditNotes = ref({ items: [], lines: [] })
   const registering = ref(false)
   const loading = ref(false)
@@ -59,7 +59,7 @@ export function useWarehouseDashboard({ errorsOnly = false, weekOf = weekInfo } 
 
   async function fetchInventory(weekStart) {
     const { data } = await api.get('/warehouse-dashboard/inventory', { params: { week_start: weekStart } })
-    return { weeks: data?.data?.weeks ?? [], rows: data?.data?.rows ?? [] }
+    return { weeks: data?.data?.weeks ?? [], rows: data?.data?.rows ?? [], latest: data?.data?.latest ?? null }
   }
 
   async function fetchCreditNotes(from, to) {
@@ -104,7 +104,7 @@ export function useWarehouseDashboard({ errorsOnly = false, weekOf = weekInfo } 
       guard('Transferencias', fetchTransfers(start, end), transfers),
       guard('Incidencias con clientes', fetchCustomerIncidentReport({ from: start, to: end }), customerIncidents),
       guard('Histórico', fetchHistory(week.value.year - 1), history, { weeks: [], months: [] }),
-      guard('Inventarios', fetchInventory(start), inventory, { weeks: [], rows: [] }),
+      guard('Inventarios', fetchInventory(start), inventory, { weeks: [], rows: [], latest: null }),
       guard('NC x faltantes', fetchCreditNotes(start, end), creditNotes, { items: [], lines: [] }),
       guard('Devoluciones', listStoreReturns({ from: start, to: end }).then((d) => (Array.isArray(d) ? d : d?.data ?? [])), storeReturns),
     ])

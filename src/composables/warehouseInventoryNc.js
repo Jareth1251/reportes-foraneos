@@ -37,10 +37,13 @@ export function inventoryView(inventory) {
         return row ? { key: loc, monto: num(row.cost_total), piezas: num(row.quantity) } : { key: loc, monto: null, piezas: null }
       })
       const totals = inventoryTotals(rows, group.site, group.locations, ws)
+      const withTotals = withTotal(data, ['monto', 'piezas'], 'Total general')
+      // Semana sin foto: el total también es "—", no $0.
+      if (!totals.found) Object.assign(withTotals[withTotals.length - 1], { monto: null, piezas: null })
       tables.push(table(
         `${group.label} · SEM ${weekInfo(ws).number}${totals.found ? '' : ' (sin datos)'}`,
         'Ubicación',
-        withTotal(data, ['monto', 'piezas'], 'Total general'),
+        withTotals,
         [
           { key: 'key', label: '' },
           { key: 'monto', label: 'Monto', format: (v) => (v === null ? '—' : fmtMoney2(v)) },
@@ -52,8 +55,19 @@ export function inventoryView(inventory) {
       const now = inventoryTotals(rows, group.site, group.locations, current)
       const prev = weeks.length > 1 ? inventoryTotals(rows, group.site, group.locations, weeks[weeks.length - 2]) : null
       const diff = prev?.found && now.found ? now.monto - prev.monto : null
+      // Sin foto de la semana: la última anterior que exista, diciendo de qué semana es
+      // (el Excel mostraba siempre el último inventario cargado).
+      const latest = !now.found && inventory.latest?.week_start
+        ? inventoryTotals(inventory.latest.rows || [], group.site, group.locations, inventory.latest.week_start)
+        : null
+      const shown = now.found ? now : latest?.found ? latest : null
+      const sub = now.found
+        ? `${fmtPieces(now.piezas)} piezas`
+        : shown
+          ? `${fmtPieces(shown.piezas)} piezas · foto de la SEM ${weekInfo(inventory.latest.week_start).number}`
+          : 'no hay ninguna foto hasta esta semana'
       cards.push(
-        { label: `Inventario ${group.label}`, value: now.found ? fmtMoney2(now.monto) : 'Sin foto', sub: now.found ? `${fmtPieces(now.piezas)} piezas` : 'aún no hay foto de esta semana', view: 'inventarios' },
+        { label: `Inventario ${group.label}`, value: shown ? fmtMoney2(shown.monto) : 'Sin foto', sub, view: 'inventarios' },
         { label: `Cambio vs semana anterior · ${group.site}`, value: diff === null ? '—' : `${diff >= 0 ? '+' : ''}${fmtMoney(diff)}`, sub: diff === null ? 'falta alguna de las dos semanas' : `${fmtPieces(now.piezas - prev.piezas)} piezas` },
       )
     }
