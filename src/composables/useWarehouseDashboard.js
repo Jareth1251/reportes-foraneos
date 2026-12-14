@@ -3,9 +3,9 @@ import { api } from '@/config/axios'
 import { useReporteMaestro } from './useReporteMaestro'
 import { weekInfo, weekDays, toYmd, addDays } from '@/utils/warehouseWeek'
 import {
-  norm, num, filled, isWorked, isCanceled, isTiendaArea, isExcludedCarrier, isExcludedDriver, prettyLabel, fmtInt, fmtMoney, fmtPct, ratio, totals, byDay, groupBy, withTotal, COLS_PED_PZS, table,
+  norm, num, filled, isWorked, isCanceled, isTiendaArea, isExcludedCarrier, isExcludedDriver, prettyLabel, fmtInt, fmtMoney, fmtPct, ratio, totals, byDay, groupBy, withTotal, table,
 } from '@/utils/warehouseDashboardHelpers'
-import { productivityViews } from './warehouseProductivity'
+import { productivityViews, pickingBase, pickingErrors, errorsView } from './warehouseProductivity'
 import { incidentsView, returnsView } from './warehouseReturnsIncidents'
 import { historyView } from './warehouseHistory'
 import { fetchCustomerIncidentReport } from '@/services/incidents'
@@ -20,95 +20,6 @@ import { listStoreReturns } from '@/services/storeReturns'
 //   - Transferencias (POS back /transfer-report)
 // Cada vista se describe como { cards, tables } para que la pantalla y el
 // Excel exportado salgan de la misma definición.
-
-// --- errores de surtido -----------------------------------------------------
-
-// Incidencias con área "Surtido" ligadas a los pedidos de la semana. Una
-// incidencia puede colgar de varias filas (agregados / turno), por eso se
-// deduplica por id.
-function surtidoErrors(rows) {
-  const seen = new Map()
-  for (const row of rows) {
-    for (const inc of row._incidents || []) {
-      if (inc.department !== 'surtido' || seen.has(inc.id)) continue
-      seen.set(inc.id, {
-        id: inc.id,
-        pedido: inc.erp_order_id || row.erp_order || '',
-        area: row.area,
-        agente: String(inc.agent_name || '').trim() || '(sin agente)',
-        tipo: inc.incident_type_name || '(sin tipo)',
-        detalle: [inc.cause, inc.comment].map((t) => String(t || '').trim()).filter(Boolean).join(' — '),
-        fecha: String(inc.created_at || '').slice(0, 10),
-      })
-    }
-  }
-  return [...seen.values()]
-}
-
-function errorsView(rows, errors, totalPedidos) {
-  const worked = rows.filter(isWorked)
-  const bySurtidor = new Map()
-  const keyOf = (name) => norm(name)
-  for (const r of worked) {
-    const name = String(r.surtidor || '').trim()
-    if (!name || name === 'N/A') continue
-    const k = keyOf(name)
-    if (!bySurtidor.has(k)) bySurtidor.set(k, { key: name.toUpperCase(), pedidos: 0, piezas: 0, errores: 0 })
-    const b = bySurtidor.get(k)
-    b.pedidos += 1
-    b.piezas += num(r.quantity)
-  }
-  for (const e of errors) {
-    const k = keyOf(e.agente)
-    if (!bySurtidor.has(k)) bySurtidor.set(k, { key: e.agente.toUpperCase(), pedidos: 0, piezas: 0, errores: 0 })
-    bySurtidor.get(k).errores += 1
-  }
-  const surtidorRows = [...bySurtidor.values()]
-    .map((r) => ({ ...r, pct: ratio(r.errores, r.pedidos) }))
-    .sort((a, b) => b.pedidos - a.pedidos)
-
-  const tipos = [...new Set(errors.map((e) => e.tipo))].sort()
-  const matrix = new Map()
-  for (const e of errors) {
-    const k = e.agente.toUpperCase()
-    if (!matrix.has(k)) matrix.set(k, { key: k, total: 0, ...Object.fromEntries(tipos.map((t) => [t, 0])) })
-    const r = matrix.get(k)
-    r[e.tipo] += 1
-    r.total += 1
-  }
-  const matrixRows = [...matrix.values()].sort((a, b) => b.total - a.total)
-
-  return {
-    cards: [
-      { label: 'Errores de surtido', value: fmtInt(errors.length), sub: `${fmtPct(ratio(errors.length, totalPedidos), 2)} de los pedidos` },
-      { label: 'Surtidores con error', value: fmtInt(matrixRows.length), sub: `de ${fmtInt(surtidorRows.filter((r) => r.pedidos).length)} que surtieron` },
-      ...groupBy(errors, (e) => e.tipo).slice(0, 4).map((g) => ({ label: g.key, value: fmtInt(g.pedidos), sub: 'errores' })),
-    ],
-    tables: [
-      table('Pedidos y errores por surtidor', 'Surtidor', withTotal(surtidorRows, ['pedidos', 'piezas', 'errores']), [
-        ...COLS_PED_PZS,
-        { key: 'errores', label: 'Errores', format: fmtInt },
-        { key: 'pct', label: '% error', format: (v) => (v === undefined ? '' : fmtPct(v, 2)) },
-      ]),
-      table('Errores por tipo', 'Surtidor', withTotal(matrixRows, ['total', ...tipos]), [
-        { key: 'key', label: '' },
-        ...tipos.map((t) => ({ key: t, label: t, format: (v) => (num(v) ? fmtInt(v) : '') })),
-        { key: 'total', label: 'Total', format: fmtInt, bar: true },
-      ]),
-      {
-        title: 'Detalle de errores',
-        columns: [
-          { key: 'pedido', label: 'Pedido' },
-          { key: 'area', label: 'Área' },
-          { key: 'agente', label: 'Agente' },
-          { key: 'tipo', label: 'Tipo' },
-          { key: 'detalle', label: 'Detalle', wrap: true },
-        ],
-        rows: errors,
-      },
-    ],
-  }
-}
 
 // --- composable -------------------------------------------------------------
 
@@ -242,8 +153,18 @@ export function useWarehouseDashboard({ errorsOnly = false, weekOf = weekInfo } 
   const mexicoCanceled = computed(() => mexicoAll.value.filter(isCanceled))
 
   // --- Errores ---
-  const errorsMty = computed(() => surtidoErrors(mtyRows.value))
-  const errorsCdmx = computed(() => surtidoErrors(mexicoAll.value))
+  // Errores como la hoja ERRORES del Reporte de Productividad: base limpia de
+  // surtido + incidencias cuyo agente surtió en la semana.
+  const pickingMty = computed(() => {
+    const base = pickingBase(mtyRows.value)
+    return { base, errors: pickingErrors(mtyRows.value, base) }
+  })
+  const pickingCdmx = computed(() => {
+    const base = pickingBase(mexicoAll.value)
+    return { base, errors: pickingErrors(mexicoAll.value, base) }
+  })
+  const errorsMty = computed(() => pickingMty.value.errors.filter((e) => e.cuenta))
+  const errorsCdmx = computed(() => pickingCdmx.value.errors.filter((e) => e.cuenta))
 
   // --- Transferencias ---
   const transferData = computed(() => {
@@ -380,7 +301,7 @@ export function useWarehouseDashboard({ errorsOnly = false, weekOf = weekInfo } 
         { label: 'Total pedidos', value: fmtInt(total.pedidos), sub: `${fmtInt(total.piezas)} piezas` },
         { label: 'Piezas por pedido', value: ratio(total.piezas, total.pedidos).toFixed(1), sub: 'promedio de la semana' },
         { label: 'Turnos cancelados', value: fmtInt(tiendaCanceled.value.length), sub: 'Tienda / Cliente pasa', view: 'tienda' },
-        { label: 'Errores de surtido', value: fmtInt(errorsMty.value.length), sub: `${fmtPct(ratio(errorsMty.value.length, total.pedidos), 2)} de los pedidos`, view: 'errores' },
+        { label: 'Errores de surtido', value: fmtInt(errorsMty.value.length), sub: `${fmtPct(ratio(errorsMty.value.length, pickingMty.value.base.length), 2)} de los pedidos surtidos`, view: 'errores' },
         incidencias.cards[0],
         devoluciones.cards[0],
         { label: 'México · entregados', value: fmtInt(mx.pedidos), sub: `${fmtInt(mx.piezas)} piezas`, view: 'mexico' },
@@ -446,8 +367,8 @@ export function useWarehouseDashboard({ errorsOnly = false, weekOf = weekInfo } 
           )),
         ],
       },
-      errores: errorsView(mtyRows.value, errorsMty.value, total.pedidos),
-      erroresMx: errorsView(mexicoAll.value, errorsCdmx.value, mx.pedidos),
+      errores: errorsView(pickingMty.value.base, pickingMty.value.errors),
+      erroresMx: errorsView(pickingCdmx.value.base, pickingCdmx.value.errors),
       transferencias: {
         cards: general.cards.filter((c) => c.view === 'transferencias'),
         tables: [...transferTables('mty', 'MTY (envía CDMX)'), ...transferTables('cdmx', 'CDMX (envía MTY)')],

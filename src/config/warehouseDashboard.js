@@ -28,6 +28,45 @@ export const SURTIDO_TIME_CRITERIA = {
 // TIEMPO TOTAL CLIENTE: no contar turnos que estuvieron en pausa.
 export const CUSTOMER_TIME_EXCLUDE_PAUSED = true
 
-// Nombres que no son personas de almacén y aparecen en las columnas de
-// empacador / despachador (el Excel los ocultaba a mano en las tablas).
-export const EXCLUDED_STAFF_NAMES = ['GUIA', 'CDMX']
+// --- Reporte de Productividad: filtros de sus tablas dinámicas ---------------
+// Copiados del Reporte_Productividad_AUTOMATICO (SEM 49). Los nombres se
+// comparan normalizados (sin acentos ni mayúsculas). Si entra alguien nuevo que
+// no es de ese rol, agregarlo aquí igual que el encargado lo ocultaba en Excel.
+
+// SURTIDORES: estados que la tabla no cuenta (Estado Final) y estatus de
+// foráneo que oculta (Estatus Actual: solo deja "N/A", por eso Página no sale).
+export const SURTIDORES_EXCLUDED_STATUSES = [
+  'cancelado', 'creando pedido', 'por surtir', 'por entregar', 'entregando', 'recibido',
+  'transferencia', 'sin pedido', 'pagando', 'por pagar', 'pago pendiente',
+]
+export const SURTIDORES_EXCLUDED_CURRENT_STATUSES = [
+  'despachado', 'entregado', 'facturado', 'incompleto', 'pendiente', 'empacado', 'surtiendo',
+]
+export const SURTIDORES_EXCLUDED_NAMES = [
+  'CDMX', 'FERNANDA VAZQUEZ', 'ANGEL ORTEGA', 'WENDY AZUARA', 'NATALIA GARCIA AGUILAR', 'NAYELI QUINTERO',
+  'FERNANDA IGNACIO', 'CRISTIAN CORONADO', 'YAMILETH LOPEZ', 'RAFAEL HERNANDEZ', 'LIZBETH NAYELI LORETO QUINTERO',
+]
+
+// EMPACADOR FORÁNEOS (Página, Foráneo y Domicilio): gente de mostrador o
+// externos que el Excel ocultaba.
+export const EMPACADORES_EXCLUDED_NAMES = [
+  'LAURA LOA', 'SISLEYDY GONZALEZ', 'EDEN OVIEDO', 'JOSELYN RODRIGUEZ', 'JOSE ALAMILLO', 'LIZBETH TORRES',
+  'RAFAEL HERNANDEZ', 'INOCENCIA GARCIA', 'ARATZY RODRIGUEZ', 'ANDRES ROAN', 'JOSUE MORALES', 'NAYELI QUINTERO',
+  'CDMX', 'JUAN ELIZONDO', 'CONFIEXPRESS', 'OUTLET', 'ELIAS RAMOS', 'ANGEL GUILLEN',
+]
+
+// DESPACHADOR FORÁNEOS (Página, Foráneo y Domicilio).
+export const DESPACHADORES_FORANEOS_EXCLUDED_NAMES = [
+  'GUIA', 'LAURA LOA', 'SISLEYDY GONZALEZ', 'EDEN OVIEDO', 'JOSELYN RODRIGUEZ', 'JOSE ALAMILLO', 'LIZBETH TORRES',
+  'RAFAEL HERNANDEZ', 'ARATZY RODRIGUEZ', 'JOSUE MORALES', 'NAYELI QUINTERO', 'EDER RODRIGUEZ', 'ALEJANDRA SOLIS',
+  'YAMILETH IBARRA', 'JORGE CASTRO', 'NATALIA GARCIA', 'NATALIA GARCIA AGUILAR', 'MARIA RODRIGUEZ', 'PEDRO PECINA',
+  'ILSE CISNEROS', 'BENJAMIN RODRIGUEZ', 'RAFAEL VALLADARES', 'RIGO CABRERA', 'DEMIAN VARGAS', 'SOSIMO CHAVEZ',
+  'OMAR SALAZAR', 'JARETH LOPEZ', 'CDMX', 'PABLO DANIEL', 'JUAN ELIZONDO', 'JOSE MATA', 'JESUS PALACIOS',
+  'VALERIA MARTINEZ', 'JULIA HERNANDEZ', 'EMILIO ARRATIA', 'ELIAS RAMOS', 'ELISEO LEAL', 'OUTLET', 'CONFIEXPRESS',
+  'JOSE LUIS ISAAK DOMINGUEZ', 'ANGEL GUILLEN', 'EVELYN RUBIO', 'LUCIA GARCIA',
+]
+
+// ERRORES: tipo según cómo empieza la columna "Incidencias"; lo demás es "Otro".
+export const PICKING_ERROR_TYPES = [
+  'Pieza equivocada', 'Modelo equivocado', 'Talla equivocada', 'Color equivocado', 'Faltante', 'Sobrante',
+]
