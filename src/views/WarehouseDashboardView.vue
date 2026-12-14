@@ -30,6 +30,8 @@ const MENU = [
   { key: 'transferencias', label: 'Transferencias', group: 'Indicadores' },
   { key: 'incidencias', label: 'Incidencias', group: 'Indicadores' },
   { key: 'devoluciones', label: 'Devoluciones', group: 'Indicadores' },
+  { key: 'ncFaltantes', label: 'NC x faltantes', group: 'Indicadores' },
+  { key: 'inventarios', label: 'Inventarios', group: 'Indicadores' },
   { key: 'historico', label: 'Histórico', group: 'Indicadores' },
   { key: 'surtidores', label: 'Surtidores', group: 'Productividad MTY' },
   { key: 'empacadores', label: 'Empacadores', group: 'Productividad MTY' },
@@ -228,8 +230,8 @@ onMounted(() => fetchAll())
             </section>
           </div>
 
-          <div class="grid gap-4 xl:grid-cols-2">
-            <section v-for="tbl in activeView.tables" :key="tbl.title" class="bg-base-100 rounded-lg shadow-sm overflow-hidden" :class="tbl.columns.length > 5 ? 'xl:col-span-2' : ''">
+          <div class="grid gap-4" :class="activeView.tableGrid || 'xl:grid-cols-2'">
+            <section v-for="tbl in activeView.tables" :key="tbl.title" class="bg-base-100 rounded-lg shadow-sm overflow-hidden" :class="tbl.columns.length > 5 && !activeView.tableGrid ? 'xl:col-span-2' : ''">
               <h2 class="px-3 py-2 text-xs font-bold uppercase text-white bg-slate-800">{{ tbl.title }}</h2>
               <div v-if="!tbl.rows.length" class="px-3 py-6 text-center text-xs text-base-content/50">Sin datos en la semana</div>
               <div v-else class="overflow-x-auto max-h-[28rem]">

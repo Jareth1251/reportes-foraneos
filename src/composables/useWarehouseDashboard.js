@@ -8,6 +8,7 @@ import {
 import { productivityViews, pickingBase, pickingErrors, errorsView } from './warehouseProductivity'
 import { incidentsView, returnsView } from './warehouseReturnsIncidents'
 import { historyView } from './warehouseHistory'
+import { inventoryView, inventoryMetrics, creditNotesView, creditNoteMetrics } from './warehouseInventoryNc'
 import { fetchCustomerIncidentReport } from '@/services/incidents'
 import { listStoreReturns } from '@/services/storeReturns'
 
@@ -37,6 +38,8 @@ export function useWarehouseDashboard({ errorsOnly = false, weekOf = weekInfo } 
   const customerIncidents = ref([])
   const storeReturns = ref([])
   const history = ref({ weeks: [], months: [] })
+  const inventory = ref({ weeks: [], rows: [] })
+  const creditNotes = ref({ items: [], lines: [] })
   const registering = ref(false)
   const loading = ref(false)
   const failures = ref([])
@@ -54,6 +57,16 @@ export function useWarehouseDashboard({ errorsOnly = false, weekOf = weekInfo } 
     return Array.isArray(json?.data) ? json.data : []
   }
 
+  async function fetchInventory(weekStart) {
+    const { data } = await api.get('/warehouse-dashboard/inventory', { params: { week_start: weekStart } })
+    return { weeks: data?.data?.weeks ?? [], rows: data?.data?.rows ?? [] }
+  }
+
+  async function fetchCreditNotes(from, to) {
+    const { data } = await api.get('/warehouse-dashboard/credit-note-shortages', { params: { from, to } })
+    return { items: data?.data?.items ?? [], lines: data?.data?.lines ?? [] }
+  }
+
   async function fetchHistory(fromYear) {
     const { data } = await api.get('/warehouse-dashboard/history', { params: { from_year: fromYear } })
     return { weeks: data?.data?.weeks ?? [], months: data?.data?.months ?? [] }
@@ -67,13 +80,13 @@ export function useWarehouseDashboard({ errorsOnly = false, weekOf = weekInfo } 
       rm.dateStart.value = start
       rm.dateEnd.value = end
     }
-    const guard = (label, promise, target) =>
+    const guard = (label, promise, target, empty = []) =>
       promise
         .then((value) => { if (target) target.value = value })
         .catch((err) => {
           console.error(`[useWarehouseDashboard] ${label}`, err)
           failures.value.push(label)
-          if (target) target.value = Array.isArray(target.value) ? [] : { weeks: [], months: [] }
+          if (target) target.value = empty
         })
     const maestros = [
       guard('Reporte Maestro Monterrey', mty.fetchAll({ force: true })),
@@ -90,7 +103,9 @@ export function useWarehouseDashboard({ errorsOnly = false, weekOf = weekInfo } 
       guard('Última Milla', fetchDeliveries(start, end), deliveries),
       guard('Transferencias', fetchTransfers(start, end), transfers),
       guard('Incidencias con clientes', fetchCustomerIncidentReport({ from: start, to: end }), customerIncidents),
-      guard('Histórico', fetchHistory(week.value.year - 1), history),
+      guard('Histórico', fetchHistory(week.value.year - 1), history, { weeks: [], months: [] }),
+      guard('Inventarios', fetchInventory(start), inventory, { weeks: [], rows: [] }),
+      guard('NC x faltantes', fetchCreditNotes(start, end), creditNotes, { items: [], lines: [] }),
       guard('Devoluciones', listStoreReturns({ from: start, to: end }).then((d) => (Array.isArray(d) ? d : d?.data ?? [])), storeReturns),
     ])
     loadedAt.value = new Date()
@@ -260,6 +275,8 @@ export function useWarehouseDashboard({ errorsOnly = false, weekOf = weekInfo } 
       transfers_cdmx_count: tr.cdmx.count,
       transfers_cdmx_pieces: tr.cdmx.piezas,
       transfers_cost: tr.mty.costo + tr.cdmx.costo,
+      ...inventoryMetrics(inventory.value),
+      ...creditNoteMetrics(creditNotes.value),
     }
   })
 
@@ -291,6 +308,8 @@ export function useWarehouseDashboard({ errorsOnly = false, weekOf = weekInfo } 
     const fecha = (r) => String(r.fecha)
     const incidencias = incidentsView(customerIncidents.value)
     const devoluciones = returnsView(storeReturns.value)
+    const inventarios = inventoryView(inventory.value)
+    const ncFaltantes = creditNotesView(creditNotes.value)
 
     const general = {
       cards: [
@@ -304,6 +323,9 @@ export function useWarehouseDashboard({ errorsOnly = false, weekOf = weekInfo } 
         { label: 'Errores de surtido', value: fmtInt(errorsMty.value.length), sub: `${fmtPct(ratio(errorsMty.value.length, pickingMty.value.base.length), 2)} de los pedidos surtidos`, view: 'errores' },
         incidencias.cards[0],
         devoluciones.cards[0],
+        ncFaltantes.cards[0],
+        inventarios.cards[0],
+        inventarios.cards[2],
         { label: 'México · entregados', value: fmtInt(mx.pedidos), sub: `${fmtInt(mx.piezas)} piezas`, view: 'mexico' },
         { label: 'México · cancelados', value: fmtInt(mexicoCanceled.value.length), sub: `${fmtPct(ratio(mexicoCanceled.value.length, mexicoCanceled.value.length + mx.pedidos))} de los turnos`, view: 'mexico' },
         { label: 'Transf. solicitadas MTY', value: fmtInt(tr.mty.count), sub: `${fmtInt(tr.mty.piezas)} piezas`, view: 'transferencias' },
@@ -374,6 +396,8 @@ export function useWarehouseDashboard({ errorsOnly = false, weekOf = weekInfo } 
         tables: [...transferTables('mty', 'MTY (envía CDMX)'), ...transferTables('cdmx', 'CDMX (envía MTY)')],
       },      incidencias,
       devoluciones,
+      inventarios,
+      ncFaltantes,
       historico: historyView(history.value, week.value),
       ...productivityViews(mtyRows.value, days.value, week.value),
     }

@@ -70,3 +70,10 @@ export const DESPACHADORES_FORANEOS_EXCLUDED_NAMES = [
 export const PICKING_ERROR_TYPES = [
   'Pieza equivocada', 'Modelo equivocado', 'Talla equivocada', 'Color equivocado', 'Faltante', 'Sobrante',
 ]
+
+// INVENTARIOS: ubicaciones que muestran las tablas del Excel (las demás, incluidas
+// las mal capturadas en QAD como "MTYTM´P", se guardan pero no se muestran).
+export const INVENTORY_LOCATIONS = [
+  { site: '3000', label: 'MTY (3000)', locations: ['CONSIGNA', 'MTY', 'MTYREC', 'MTYTMP', 'MTYTR', 'YELOS'] },
+  { site: '3100', label: 'MEX (3100)', locations: ['MEX', 'MEXBO', 'MEXTEMP', 'MEXTR'] },
+]
