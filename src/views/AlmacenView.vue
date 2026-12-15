@@ -55,7 +55,9 @@ async function handleLabel(order) {
       modelName:     d.modelName,
     })))
 
-    const piezas = details.reduce((s, d) => s + (Number(d.qtyOrd) || 0), 0) || '—'
+    // Sin snapshot (turnos viejos) no hay detalle; si el turno es de un solo pedido se usa el total del back.
+    const fallbackPieces = orderedIds.length === 1 ? (item.quantity_total_turno || order.quantity_total) : 0
+    const piezas = details.reduce((s, d) => s + (Number(d.qtyOrd) || 0), 0) || fallbackPieces || '—'
 
     const summary = summarizeBoxes(details.map(d => ({
       productId: d.productId,
