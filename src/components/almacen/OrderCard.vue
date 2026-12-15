@@ -18,7 +18,7 @@
 defineEmits([
   'assign-surtidor', 'mark-surtido',
   'assign-despachador', 'assign-empacador',
-  'enviar', 'deliver', 'open-guia', 'return', 'print',
+  'enviar', 'deliver', 'open-guia', 'return', 'print',  'label'
 ])
 
 function erpGroups(order) {
@@ -134,6 +134,16 @@ function erpGroups(order) {
               style="background-color:#00796B;">
         <span v-if="actionLoading" class="loading loading-spinner loading-xs"></span>
         🚚 Enviar
+      </button>
+
+      <button
+        v-if="!readOnly"
+        @click="$emit('label', order)"
+        class="btn btn-sm gap-1"
+        style="background-color:#455A64;color:#fff;border:none;"
+        title="Imprimir etiqueta"
+      >
+        🏷️ <span class="hidden md:inline">Etiqueta</span>
       </button>
       <template v-if="bucket === 'empacando' && esDomicilio">
         <span

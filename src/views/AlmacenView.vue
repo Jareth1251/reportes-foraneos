@@ -9,16 +9,19 @@ if (!sessionStorage.getItem('foraneos_module_chosen')) {
   router.replace({ name: 'selector' })
 }
 import PrintOrderView       from '@/components/PrintOrderView.vue'
+import PrintLabelView from '@/components/almacen/PrintLabelView.vue'
 import OrderCard            from '@/components/almacen/OrderCard.vue'
 import AgentPickerModal     from '@/components/almacen/AgentPickerModal.vue'
 import ConfirmModal         from '@/components/almacen/ConfirmModal.vue'
 import GuiaModal            from '@/components/almacen/GuiaModal.vue'
 import IncidentModal        from '@/components/almacen/IncidentModal.vue'
 
+import { setProductPacking, summarizeBoxes } from '@/utils/packing'
+
 const auth  = useAuthStore()
 const store = useForaneosStore()
 
-
+const printLabelRef = ref(null)
 const THEME_KEY = 'foraneos_theme'
 const isDark    = ref(false)
 
@@ -32,7 +35,59 @@ function toggleTheme() {
   isDark.value = !isDark.value
   applyTheme(isDark.value)
 }
-// ── pedidos estancados ────────────────────────────────────────
+async function handleLabel(order) {
+  const item = await store.getDetail(order.id)
+  if (!item) { showToast('error', 'No se pudo obtener el detalle para la etiqueta'); return }
+
+  const allDetails = item.all_order_details || []
+  const orderedIds = [item.erp_order_id, ...(item.erp_group_list || [])].filter(Boolean)
+
+  const labels = orderedIds.map(erpId => {
+    const snap = allDetails.find(d =>
+      String(d.erp_order_id).toLowerCase() === String(erpId).toLowerCase()
+    ) || allDetails[0] || {}
+    const details = Array.isArray(snap.order_detail) ? snap.order_detail : []
+
+    setProductPacking(details.map(d => ({
+      id:            d.productId,
+      packagePieces: d.packagePieces,
+      modelId:       d.modelId,
+      modelName:     d.modelName,
+    })))
+
+    const piezas = details.reduce((s, d) => s + (Number(d.qtyOrd) || 0), 0) || '—'
+
+    const summary = summarizeBoxes(details.map(d => ({
+      productId: d.productId,
+      quantity:  Number(d.qtyOrd) || 0,
+    })))
+
+    const totalCajas = summary.totalBoxes || 0
+
+    return {
+      pedido:     erpId,
+      fecha:      fmtFechaCorta(item.created_at || order.created_at),
+      cliente:    item.customer_name || order.customer_name || '—',
+      destino:    snap.order_address || item.order_address || '—',
+      piezas,
+      cajas:      totalCajas > 0 ? totalCajas : '—',
+      cajaActual: 1,                   // 👈 el componente expande 1/N, 2/N...
+      cajaTotal:  totalCajas > 0 ? totalCajas : 1,
+    }
+  })
+
+  if (!labels.length) { showToast('error', 'El pedido no tiene datos para imprimir'); return }
+  await printLabelRef.value.print({ labels })
+}
+function fmtFechaCorta(ts) {
+  if (!ts) return '—'
+  const d = new Date(ts)
+  if (isNaN(d.getTime())) return '—'
+  const dd = String(d.getDate()).padStart(2, '0')
+  const mm = String(d.getMonth() + 1).padStart(2, '0')
+  const yyyy = d.getFullYear()
+  return `${dd}/${mm}/${yyyy}`
+}
 const STALL_HOURS = 4
 const STALL_MS    = STALL_HOURS * 60 * 60 * 1000
 
@@ -71,6 +126,7 @@ onMounted(() => {
   }
   applyTheme(isDark.value)
 })
+
 
 // Sincronizar si el usuario cambia el tema del sistema (opcional, solo si no hay preferencia guardada)
 if (typeof window !== 'undefined' && window.matchMedia) {
@@ -581,6 +637,8 @@ async function handlePrint(order) {
             @open-guia="order => guiaModal = { order }"
             @return="openReturn"
             @print="handlePrint"
+            @label="handleLabel"
+            
           />
         <div v-if="visibleOrders.length === 0 && !store.loading"
              style="grid-column:1/-1;text-align:center;color:#aaa;padding:40px 0;font-style:italic;">
@@ -596,7 +654,7 @@ async function handlePrint(order) {
                style="border-left:6px solid #4CAF50;border-radius:10px;padding:1rem;background-color:#E8F5E9;font-size:0.9rem;box-shadow:0 2px 6px rgba(0,0,0,0.1);min-height:210px;">
             <p style="margin:0;"><strong>Cliente:</strong> {{ order.customer_name }}</p>
             <p style="margin:4px 0;"><strong>Pedido:</strong> {{ order.erp_order_id }}</p>
-            <p style="margin:4px 0;">📦 <b>Piezas:</b> {{ order.quantity_total || '—' }}</p>
+            <p style="margin:4px 0;">📦 <b>Piezas:</b> {{ order.quantity_total_turno ?? order.quantity_total ?? '—' }}</p>
             <p style="margin:4px 0;"><strong>Vendedor:</strong> {{ order.sales_person || 'No disponible' }}</p>
             <p style="margin:4px 0;"><strong>Paquetería:</strong> {{ order.carrier || '—' }}</p>
             <p style="margin:4px 0;"><strong>Factura:</strong> {{ order.invoice_id || '—' }}</p>
@@ -741,6 +799,7 @@ async function handlePrint(order) {
     />
 
     <PrintOrderView ref="printViewRef" />
+    <PrintLabelView ref="printLabelRef" />
 
   </div>
 </template>
