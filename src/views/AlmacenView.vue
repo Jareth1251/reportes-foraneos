@@ -1,5 +1,6 @@
 <script setup>
 import { timeSince } from '@/utils/elapsedTime'
+import { businessMs } from '@/utils/businessHours'
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRouter }        from 'vue-router'
 import { useAuthStore }     from '@/stores/auth'
@@ -46,12 +47,14 @@ function isStalled(order) {
   if (st === 'entregado' || st === 'cancelado') return false
   const start = getStatusStartTime(order)
   if (!start) return false
-  return (nowTick.value - new Date(start).getTime()) >= STALL_MS
+  // Solo horario laboral, igual que el reloj de las tarjetas (timeSince).
+  return businessMs(start, nowTick.value) >= STALL_MS
 }
 function stalledMs(order) {
   const start = getStatusStartTime(order)
   if (!start) return 0
-  return Math.max(0, Date.now() - new Date(start).getTime())
+  const ms = businessMs(start, nowTick.value)
+  return Number.isNaN(ms) ? 0 : Math.max(0, ms)
 }
 const stalledCount = computed(() =>
   store.orders.filter(isStalled).length
