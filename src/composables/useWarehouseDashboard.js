@@ -333,7 +333,9 @@ export function useWarehouseDashboard({ errorsOnly = false, weekOf = weekInfo } 
         { label: 'Costo de envío', value: fmtMoney(tr.mty.costo + tr.cdmx.costo), sub: `MTY ${fmtMoney(tr.mty.costo)} · CDMX ${fmtMoney(tr.cdmx.costo)}`, view: 'transferencias' },
         { label: 'Pendientes de envío', value: fmtInt(tr.pendingItems), sub: `${fmtInt(tr.pendingPiezas)} piezas por enviar`, view: 'transferencias' },
         { label: '% recibido (transf.)', value: fmtPct(ratio(tr.recibido, tr.enviado)), sub: `${fmtInt(tr.recibido)} de ${fmtInt(tr.enviado)} piezas`, view: 'transferencias' },
-      ],
+      // Sin inventarios cargados (el Bono pide solo errores, o falló la carga)
+      // inventarios.cards viene vacío: se quitan los huecos para no tronar.
+      ].filter(Boolean),
       tables: [],
     }
 
