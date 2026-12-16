@@ -135,8 +135,8 @@ export function useWarehouseDashboard({ errorsOnly = false, weekOf = weekInfo } 
   const inWeek = (ymd) => ymd >= week.value.start && ymd <= week.value.end
   const days = computed(() => weekDays(week.value.start))
 
-  const mtyRows = computed(() => mty.rows.value.filter((r) => inWeek(String(r.fecha))))
-  const cdmxRows = computed(() => cdmx.rows.value.filter((r) => inWeek(String(r.fecha))))
+  const mtyRows = computed(() => mty.allRows.value.filter((r) => inWeek(String(r.fecha))))
+  const cdmxRows = computed(() => cdmx.allRows.value.filter((r) => inWeek(String(r.fecha))))
 
   // --- Tienda (Monterrey) ---
   const tiendaAll = computed(() => mtyRows.value.filter(isTiendaArea))
