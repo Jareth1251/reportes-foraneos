@@ -47,27 +47,35 @@ async function handleLabel(order) {
   if (!item) { showToast('error', 'No se pudo obtener el detalle para la etiqueta'); return }
 
   const allDetails = item.all_order_details || []
-  const orderedIds = [item.erp_order_id, ...(item.erp_group_list || [])].filter(Boolean)
   const normId = (v) => String(v ?? '').trim().toLowerCase()
+
+ 
+  const groupList = (item.erp_group_list || []).filter(Boolean)
+  const mainId = item.erp_order_id
+  const isConsolidated =
+    groupList.length > 0 &&
+    !groupList.some(g => normId(g) === normId(mainId))
+
+  const orderedIds = isConsolidated
+    ? [mainId]
+    : [mainId, ...groupList].filter(Boolean)
 
   const labels = orderedIds.map(erpId => {
     const snap = allDetails.find(d => normId(d.erp_order_id) === normId(erpId))
-              || allDetails.find(d => normId(d.erp_order_id) === normId(item.erp_order_id))
+              || allDetails.find(d => normId(d.erp_order_id) === normId(mainId))
               || allDetails[0]
               || {}
 
     const rawDetails = Array.isArray(snap.order_detail) ? snap.order_detail : []
-    
 
-    
     const details = rawDetails.filter(d => !isServiceProduct({
       um:          d.um,
       price:       d.price,
       modelId:     d.modelId ?? d.model_id,
       productCode: d.productCode ?? d.product_code,
     }))
+
     function piezasSinServicio(order) {
-    
       const t = order.quantity_total_turno
       if (typeof t === 'number' && t >= 0) return t
       const t2 = order.quantity_total
