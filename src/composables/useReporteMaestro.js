@@ -1,6 +1,7 @@
 import { computed, ref } from 'vue'
 import { api } from '@/config/axios'
 import { fmtTime, timeDiff } from '@/utils/reportTime'
+import { businessMs } from '@/utils/businessHours'
 import { MAESTRO_FIELDS } from '@/components/reporteMaestro/reportFields'
 import { useCheckinReports } from './useCheckinReports'
 
@@ -49,7 +50,7 @@ function msToHms(ms) {
 // Tiempo Total sin el tiempo en pausa; vacío si el turno no se ha entregado.
 function totalSinPausa(startAt, deliveredAt, pausedMs) {
   if (!startAt || !deliveredAt) return ''
-  const ms = new Date(deliveredAt) - new Date(startAt)
+  const ms = businessMs(startAt, deliveredAt)
   return Number.isNaN(ms) ? '' : msToHms(ms - pausedMs)
 }
 
@@ -65,7 +66,11 @@ function mapTiendaRow(r) {
     asesor: r.asesor || '',
     tipo_pedidos: clasificacionPor(r.quantity) === 'Mayoreo' ? 'MAY' : 'MEN',
     status_label: r.status_label || '',
+    // Respaldo del back de Node ("Tipo: causa"); attachIncidents lo reemplaza
+    // por tipo / detalle separados cuando responde API-Base.
     incidencias: r.incidencias || '',
+    incidencias_area: '',
+    incidencias_detalle: '',
     incidencias_agentes: r.incidencias_agentes || '',
     llego: r.time_arrive_at || '',
     registro_turno: r.usr_arrive_name || '',
@@ -79,7 +84,9 @@ function mapTiendaRow(r) {
     surtidor: r.usr_name_at_stock || '',
     asigno_entrega: r.usr_name_at_deliver || '',
     se_entrego: r.time_delivered_at || '',
-    lo_entrego: r.usr_name_delivered || '',
+    // En checkin quien entrega al cliente es el despachador (mismo rol que
+    // despachador_name en foráneos/página); "Lo Entregó" queda para foráneos.
+    despachador: r.usr_name_delivered || '',
     se_cancelo: r.time_canceled_at || '',
     razon_cancelacion: r.cancel_comment || '',
     motivo_pausa: r.pause_reason_label || '',
@@ -267,6 +274,8 @@ function mapPaginaRow(order) {
     facturado_por: order.Facturador || '',
     comprobante_pago: order.comprobante_pago_path ? 'Sí' : 'Sin comprobante',
     incidencias: order.incomplete_reason || '',
+    incidencias_area: '',
+    incidencias_detalle: '',
     solucion_aplicada: order.solution || '',
     llego: fmtTime(paidAt),
     empezo_surtir: fmtTime(order.surtido_start),
@@ -289,7 +298,78 @@ function mapPaginaRow(order) {
   return row
 }
 
-export function useReporteMaestro(site) {
+// Incidencias (surtido / piso / cajas) por número de pedido o por turno.
+// Foráneos y página no tienen checkin_id, así que se buscan por erp_order_id
+// (incluidos los agregados); las de tienda también por checkin_id.
+// "Incidencias" lleva solo el tipo y "Detalle de incidencia" la causa y el
+// comentario, en el mismo orden.
+// Área elegida al registrar la incidencia (campo `department` en API-Base).
+const INCIDENT_AREA_LABELS = {
+  surtido: 'Surtido',
+  piso: 'Piso Ventas',
+  cajas: 'Cajas',
+  cliente: 'Cliente',
+}
+
+async function attachIncidents(entries) {
+  const erps = [...new Set(entries.flatMap(({ keys }) => keys))]
+  const checkinIds = [...new Set(entries.map(({ checkinId }) => checkinId).filter(Boolean))]
+  if (!erps.length && !checkinIds.length) return
+  let incidents = []
+  try {
+    const { data } = await api.post('/surtido/incidents/lookup', {
+      erp_order_ids: erps,
+      checkin_ids: checkinIds,
+    })
+    incidents = Array.isArray(data?.data) ? data.data : []
+  } catch (err) {
+    console.error('[useReporteMaestro] error incidencias', err)
+    return
+  }
+
+  const byErp = new Map()
+  const byCheckin = new Map()
+  for (const inc of incidents) {
+    const erp = String(inc.erp_order_id || '').toUpperCase()
+    if (!byErp.has(erp)) byErp.set(erp, [])
+    byErp.get(erp).push(inc)
+    if (inc.checkin_id) {
+      if (!byCheckin.has(inc.checkin_id)) byCheckin.set(inc.checkin_id, [])
+      byCheckin.get(inc.checkin_id).push(inc)
+    }
+  }
+
+  for (const { row, keys, checkinId, base } of entries) {
+    const found = new Map()
+    for (const inc of [...keys.flatMap((k) => byErp.get(k) || []), ...(byCheckin.get(checkinId) || [])]) {
+      found.set(inc.id, inc)
+    }
+    const list = [...found.values()].sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))
+    row.incidencias = [base, ...list.map((i) => i.incident_type_name)].filter(Boolean).join('; ')
+    row.incidencias_area = list.map((i) => INCIDENT_AREA_LABELS[i.department] || i.department || '').join('; ')
+    row.incidencias_detalle = list
+      .map((i) => [i.cause, i.comment].map((t) => String(t || '').trim()).filter(Boolean).join(' — '))
+      .filter(Boolean)
+      .join('; ')
+    row.incidencias_agentes = [...new Set(list.map((i) => i.agent_name).filter(Boolean))].join(', ')
+    // Lista cruda (no enumerable: no se muestra ni se exporta) para el
+    // Tablero de Almacén, que cuenta errores de surtido por tipo y agente.
+    Object.defineProperty(row, '_incidents', { value: list, writable: true, configurable: true })
+  }
+}
+
+function erpKeysOf(...values) {
+  return values
+    .flat()
+    .map((e) => String(e || '').trim().toUpperCase())
+    .filter(Boolean)
+}
+
+// Opciones (las usa el Tablero de Almacén):
+//   - tiendaOnly: solo trae tienda (checkins); /foraneos y /admin/orders/paid no
+//     filtran por sucursal, así que una segunda instancia los pediría repetidos.
+//   - withAmounts: false omite la consulta de montos.
+export function useReporteMaestro(site, { tiendaOnly = false, withAmounts = true } = {}) {
   const loading = ref(false)
   const dateStart = ref(ymdLocal())
   const dateEnd = ref(ymdLocal())
@@ -297,7 +377,7 @@ export function useReporteMaestro(site) {
   const tiendaRows = ref([])
   const foraneoAndPaginaRows = ref([])
 
-  const checkinReports = useCheckinReports(site)
+  const checkinReports = useCheckinReports(site, { withAmounts })
   const PAGE_SIZE = 10
   const currentPage = ref(1)
 
@@ -331,13 +411,13 @@ export function useReporteMaestro(site) {
 
       const [, foraneosData, paginaData] = await Promise.all([
         checkinReports.fetchDetail({ force: true }),
-        api.get('/foraneos', {
+        tiendaOnly ? [] : api.get('/foraneos', {
           params: { include_returned: 1, include_pasa: 1, from: dateStart.value, to: dateEnd.value },
         }).then((r) => r.data).catch((err) => {
           console.error('[useReporteMaestro] error foraneos', err)
           return []
         }),
-        api.get('/admin/orders/paid', {
+        tiendaOnly ? [] : api.get('/admin/orders/paid', {
           params: { date_from: dateStart.value, date_to: dateEnd.value, strict_date: 1 },
         }).then((r) => r.data?.data || []).catch((err) => {
           console.error('[useReporteMaestro] error pagina', err)
@@ -345,7 +425,11 @@ export function useReporteMaestro(site) {
         }),
       ])
 
-      tiendaRows.value = checkinReports.detail.value.map(mapTiendaRow)
+      const tiendaEntries = checkinReports.detail.value.map((r) => {
+        const row = mapTiendaRow(r)
+        return { row, checkinId: r.id, base: '' }
+      })
+      tiendaRows.value = tiendaEntries.map(({ row }) => row)
 
       const foraneosSorted = (Array.isArray(foraneosData) ? foraneosData : [])
         .slice()
@@ -360,9 +444,24 @@ export function useReporteMaestro(site) {
       })
 
       const mergedIds = mergeClientePasa(tiendaRows.value, foraneos)
-      const foraneoRows = foraneos.filter(({ order }) => !mergedIds.has(order.id)).map(({ row }) => row)
+      const foraneoEntries = foraneos
+        .filter(({ order }) => !mergedIds.has(order.id))
+        .map(({ order, row }) => {
+          const groupList = order.erp_group_list ?? order.group_list ?? order.groups ?? []
+          return { row, keys: erpKeysOf(order.erp_order_id, Array.isArray(groupList) ? groupList : []), base: '' }
+        })
 
-      const paginaRows = (paginaData || []).map(mapPaginaRow)
+      const paginaEntries = (paginaData || []).map((order) => {
+        const row = mapPaginaRow(order)
+        return { row, keys: erpKeysOf(order.erp_order_id), base: order.incomplete_reason || '' }
+      })
+
+      // Las llaves de tienda se toman después del merge "cliente pasa".
+      tiendaEntries.forEach((e) => { e.keys = erpKeys(e.row.erp_order) })
+      await attachIncidents([...tiendaEntries, ...foraneoEntries, ...paginaEntries])
+
+      const foraneoRows = foraneoEntries.map(({ row }) => row)
+      const paginaRows = paginaEntries.map(({ row }) => row)
 
       foraneoAndPaginaRows.value = [...foraneoRows, ...paginaRows]
        currentPage.value = 1
@@ -382,7 +481,9 @@ export function useReporteMaestro(site) {
     fetchAll({ force: true })
   }
 
-  return { loading, dateStart, dateEnd, rows,loading, dateStart, dateEnd,
-    rows, allRows, currentPage, totalPages, setPage, nextPage, prevPage,
-    fetchAll, shiftDay, fetchAll, shiftDay }
+  return {
+    loading, dateStart, dateEnd, rows, allRows,
+    currentPage, totalPages, setPage, nextPage, prevPage,
+    fetchAll, shiftDay,
+  }
 }

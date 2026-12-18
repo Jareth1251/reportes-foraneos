@@ -1,8 +1,11 @@
 <script setup>
+import { timeSince } from '@/utils/elapsedTime'
+import { businessMs } from '@/utils/businessHours'
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRouter }        from 'vue-router'
 import { useAuthStore }     from '@/stores/auth'
 import { useForaneosStore } from '@/stores/foraneos'
+import { api }              from '@/config/axios'
 
 const router = useRouter()
 if (!sessionStorage.getItem('foraneos_module_chosen')) {
@@ -169,13 +172,15 @@ function isStalled(order) {
   if (st === 'entregado' || st === 'cancelado') return false
   const start = getStatusStartTime(order)
   if (!start) return false
-  return (nowTick.value - new Date(start).getTime()) >= STALL_MS
+  // Solo horario laboral, igual que el reloj de las tarjetas (timeSince).
+  return businessMs(start, nowTick.value) >= STALL_MS
 }
 
 function stalledMs(order) {
   const start = getStatusStartTime(order)
   if (!start) return 0
-  return Math.max(0, Date.now() - new Date(start).getTime())
+  const ms = businessMs(start, nowTick.value)
+  return Number.isNaN(ms) ? 0 : Math.max(0, ms)
 }
 
 const stalledCount = computed(() =>
@@ -231,7 +236,6 @@ const envioModal       = ref(null)
 const guiaInput        = ref('')
 const guiaModal        = ref(null)
 const deliverModal     = ref(null)
-const deliverName      = ref('')
 const returnModal      = ref(null)
 const returnReason     = ref('')
 const incidentOpen     = ref(false)
@@ -239,7 +243,13 @@ const incidentOpen     = ref(false)
 const warehouseAgents = ref([])
 const agentsLoading   = ref(false)
 
-onMounted(() => store.fetchAlmacen())
+onMounted(() => { store.fetchAlmacen(); fetchDelivered() })
+
+// Botón Actualizar: pedidos activos y entregados del rango elegido.
+function refreshAll() {
+  store.fetchAlmacen()
+  fetchDelivered()
+}
 
 // ── Helpers de tiempo ──────────────────────────────────────────────────
 function ymdTZ(dateLike) {
@@ -271,14 +281,6 @@ const turnoMap = computed(() => {
 function getTurno(order)      { return turnoMap.value[order?.id] ?? '—' }
 function fmtHora(ts)          { if (!ts) return '—'; return new Intl.DateTimeFormat('es-MX', { timeZone: 'America/Mexico_City', hour: '2-digit', minute: '2-digit', hour12: true }).format(new Date(ts)) }
 function fmtFecha(ts)         { if (!ts) return 'No disponible'; return new Date(ts).toLocaleString('es-MX', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) }
-function timeSince(ts) {
-  if (!ts) return '—'
-  const mins = Math.floor((Date.now() - new Date(ts).getTime()) / 60_000)
-  if (mins < 1) return '0 min'
-  if (mins < 60) return `${mins} min`
-  const h = Math.floor(mins / 60), m = mins % 60
-  return m ? `${h}h ${m}m` : `${h}h`
-}
 function getStatusStartTime(order) {
   const st = String(order?.status || '').toLowerCase()
   switch (st) {
@@ -299,10 +301,91 @@ function isPendiente(order) {
   return !!day && !!todayYMD.value && day < todayYMD.value && st !== 'entregado' && st !== 'cancelado'
 }
 
-function isDeliveredToday(o) {
-  return String(o?.status || '').toLowerCase() === 'entregado' &&
-    ymdTZ(o.delivered_at || o.last_status_change_at || o.updated_at) === todayYMD.value
+// ── Entregados por rango ───────────────────────────────────────────────
+// La lista general solo trae los 300 enviados/entregados más recientes, así
+// que la pestaña Entregado pide los suyos aparte por fecha de entrega.
+const DELIVERED_RANGES = [
+  { key: 'hoy',  label: 'Hoy' },
+  { key: 'ayer', label: 'Ayer' },
+  { key: '7',    label: 'Últimos 7 días' },
+  { key: 'mes',  label: 'Este mes' },
+]
+
+function ymdLocal(d = new Date()) {
+  const pad = n => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
+
+const deliveredRange   = ref('hoy')   // hoy | ayer | 7 | mes | custom
+const deliveredFrom    = ref(ymdLocal())
+const deliveredTo      = ref(ymdLocal())
+const deliveredOrders  = ref([])
+const deliveredLoading = ref(false)
+const deliveredError   = ref(null)
+let deliveredRequestId = 0
+
+// Recalcula las fechas del rango rápido con el día de hoy (la pantalla puede
+// quedarse abierta de un día para otro).
+function applyQuickRange(key) {
+  const today = new Date()
+  if (key === 'hoy') {
+    deliveredFrom.value = deliveredTo.value = ymdLocal(today)
+  } else if (key === 'ayer') {
+    const y = new Date(today); y.setDate(y.getDate() - 1)
+    deliveredFrom.value = deliveredTo.value = ymdLocal(y)
+  } else if (key === '7') {
+    const start = new Date(today); start.setDate(start.getDate() - 6)
+    deliveredFrom.value = ymdLocal(start)
+    deliveredTo.value   = ymdLocal(today)
+  } else if (key === 'mes') {
+    deliveredFrom.value = ymdLocal(new Date(today.getFullYear(), today.getMonth(), 1))
+    deliveredTo.value   = ymdLocal(today)
+  }
+}
+
+function setDeliveredRange(key) {
+  deliveredRange.value = key
+  fetchDelivered()
+}
+
+function onDeliveredDateChange() {
+  deliveredRange.value = 'custom'
+  fetchDelivered()
+}
+
+async function fetchDelivered() {
+  if (deliveredRange.value !== 'custom') applyQuickRange(deliveredRange.value)
+  if (!deliveredFrom.value || !deliveredTo.value) return
+  if (deliveredFrom.value > deliveredTo.value) {
+    [deliveredFrom.value, deliveredTo.value] = [deliveredTo.value, deliveredFrom.value]
+  }
+
+  const requestId = ++deliveredRequestId
+  deliveredLoading.value = true
+  deliveredError.value   = null
+  try {
+    const { data } = await api.get('/almacen2/orders/delivered', {
+      params: { from: deliveredFrom.value, to: deliveredTo.value },
+    })
+    if (requestId === deliveredRequestId) deliveredOrders.value = Array.isArray(data) ? data : []
+  } catch (e) {
+    if (requestId === deliveredRequestId) deliveredError.value = e.response?.data?.message ?? 'Error al cargar entregados'
+  } finally {
+    if (requestId === deliveredRequestId) deliveredLoading.value = false
+  }
+}
+
+function fmtDia(ymd) {
+  const [y, m, d] = ymd.split('-').map(Number)
+  return new Date(y, m - 1, d).toLocaleDateString('es-MX', { day: '2-digit', month: 'short', year: 'numeric' })
+}
+
+const deliveredRangeLabel = computed(() => {
+  const preset = DELIVERED_RANGES.find(r => r.key === deliveredRange.value)
+  if (preset) return preset.label
+  if (deliveredFrom.value === deliveredTo.value) return fmtDia(deliveredFrom.value)
+  return `${fmtDia(deliveredFrom.value)} – ${fmtDia(deliveredTo.value)}`
+})
 
 function hasDespachador(o) {
   return !!(o?.despachador_id ||
@@ -326,37 +409,44 @@ function guiaLabel(order) {
 }
 
 // ── Filtros ────────────────────────────────────────────────────────────
-const filteredBase = computed(() => {
-  const base = store.orders.filter(o =>
-    onlyDomicilio.value ? isCarrierDomicilio(o) : !isCarrierDomicilio(o)
-  )
+// Domicilio/foráneos + buscador (aplica igual a activos y a entregados).
+function matchesViewFilters(o) {
+  if (onlyDomicilio.value ? !isCarrierDomicilio(o) : isCarrierDomicilio(o)) return false
   const q = searchText.value.trim().toLowerCase()
-  if (!q) return base
-  return base.filter(o =>
-    (o.customer_name ?? '').toLowerCase().includes(q) ||
+  if (!q) return true
+  return (o.customer_name ?? '').toLowerCase().includes(q) ||
     (o.erp_order_id  ?? '').toLowerCase().includes(q) ||
     (o.carrier       ?? '').toLowerCase().includes(q)
-  )
-})
+}
+
+function matchesActiveCarrier(o) {
+  return !activeCarrier.value || norm(o.carrier) === norm(activeCarrier.value)
+}
+
+const filteredBase = computed(() => store.orders.filter(matchesViewFilters))
+const filtered     = computed(() => filteredBase.value.filter(matchesActiveCarrier))
+
+const filteredDelivered = computed(() =>
+  deliveredOrders.value.filter(o => matchesViewFilters(o) && matchesActiveCarrier(o))
+)
+
+// Base para los botones de paquetería: solo pedidos en buckets activos (sin entregados ni
+// históricos), así la suma por paquetería cuadra con la suma de las tabs — igual que POS.
+const ACTIVE_STATUSES = new Set(['facturado', 'surtiendo', 'surtido', 'empacando', 'enviado'])
+const carrierCountBase = computed(() => filteredBase.value.filter(o => ACTIVE_STATUSES.has(norm(o.status))))
 
 const uniqueCarriers = computed(() => {
   const seen = new Set()
-  for (const o of filteredBase.value) {
+  for (const o of carrierCountBase.value) {
     const c = (o.carrier || '').trim()
     if (c) seen.add(c)
   }
   return [...seen].sort((a, b) => a.localeCompare(b, 'es', { sensitivity: 'base' }))
 })
 
-const filtered = computed(() =>
-  activeCarrier.value
-    ? filteredBase.value.filter(o => norm(o.carrier) === norm(activeCarrier.value))
-    : filteredBase.value
-)
-
 function getCarrierCount(carrier) {
-  if (!carrier) return filteredBase.value.length
-  return filteredBase.value.filter(o => norm(o.carrier) === norm(carrier)).length
+  if (!carrier) return carrierCountBase.value.length
+  return carrierCountBase.value.filter(o => norm(o.carrier) === norm(carrier)).length
 }
 
 // ── estados ─────────────────────────────────────────────────────
@@ -373,7 +463,7 @@ const STATUS_TABS = computed(() => [
 function getOrdersForBucket(bucket) {
   if (bucket === 'surtido-despachador') return filtered.value.filter(o => norm(o.status) === 'surtido' && !hasDespachador(o))
   if (bucket === 'surtido')             return filtered.value.filter(o => norm(o.status) === 'surtido' && hasDespachador(o))
-  if (bucket === 'entregado')           return filtered.value.filter(isDeliveredToday)
+  if (bucket === 'entregado')           return filteredDelivered.value
   if (bucket === 'empacando' && onlyDomicilio.value)
     return filtered.value.filter(o =>
       norm(o.status) === 'empacando' ||
@@ -385,7 +475,11 @@ function getOrdersForBucket(bucket) {
 const activeTab      = computed(() => STATUS_TABS.value.find(t => t.bucket === activeStatus.value))
 const visibleOrders = computed(() => {
   if (!activeStatus.value) return []
-  let list = getOrdersForBucket(activeStatus.value)
+  let list = [...getOrdersForBucket(activeStatus.value)]
+  // Entregados: el más reciente primero.
+  if (activeStatus.value === 'entregado') {
+    return list.sort((a, b) => new Date(b.delivered_at) - new Date(a.delivered_at))
+  }
   if (showStalledOnly.value) list = list.filter(isStalled)
   return list.sort((a, b) => {
     const pa = isPendiente(a) ? 0 : 1, pb = isPendiente(b) ? 0 : 1
@@ -435,6 +529,14 @@ async function confirmDespachador({ id, name }) {
   const { order } = despachadorModal.value
   const res = await store.almacenAssignDespachador(order.id, id, name)
   despachadorModal.value = null
+  // Domicilio no pasa por Empacador: igual que POS, al asignar despachador queda
+  // empacado para que Última Milla lo vea en pendientes de asignar.
+  if (res.ok && isCarrierDomicilio(order)) {
+    const packRes = await store.almacenPack(order.id, String(id), name)
+    if (packRes.ok) { showToast('success', 'Despachador asignado y pedido empacado'); await store.fetchAlmacen() }
+    else { showToast('error', packRes.message); await store.fetchAlmacen() }
+    return
+  }
   if (res.ok) { showToast('success', 'Despachador asignado'); await store.fetchAlmacen() }
   else showToast('error', res.message)
 }
@@ -456,11 +558,23 @@ async function confirmEnvio() {
   else showToast('error', res.message)
 }
 
-async function confirmDeliver() {
+// Al entregar se puede elegir un chofer o la paquetería del pedido (como en POS).
+const CARRIER_PREFIX = 'carrier:'
+const deliverOptions = computed(() => {
+  const carrier = (deliverModal.value?.order?.carrier || '').trim()
+  const carrierOption = carrier ? [{ id: `${CARRIER_PREFIX}${carrier}`, name: `Paquetería: ${carrier}` }] : []
+  return [...carrierOption, ...warehouseAgents.value]
+})
+
+async function confirmDeliver({ id, name }) {
   const { order } = deliverModal.value
-  const res = await store.almacenMarkAsDelivered(order.id, deliverName.value || auth.user?.name)
+  const isCarrier = String(id).startsWith(CARRIER_PREFIX)
+  const payload = isCarrier
+    ? { isCarrier: true,  carrier: String(id).slice(CARRIER_PREFIX.length), agentId: null, agentName: name, deliveredVia: 'carrier' }
+    : { isCarrier: false, carrier: null, agentId: id, agentName: name, deliveredVia: 'driver' }
+  const res = await store.deliver(order.id, payload)
   deliverModal.value = null
-  if (res.ok) { showToast('success', 'Pedido entregado'); await store.fetchAlmacen() }
+  if (res.ok) { showToast('success', 'Pedido entregado'); await Promise.all([store.fetchAlmacen(), fetchDelivered()]) }
   else showToast('error', res.message)
 }
 
@@ -485,7 +599,7 @@ function openSurtidor(order)    { surtidorModal.value    = { order }; loadAgents
 function openDespachador(order) { despachadorModal.value = { order }; loadAgents() }
 function openEmpacador(order)   { empacadorModal.value   = { order }; loadAgents() }
 function openEnviar(order)      { envioModal.value = { order }; guiaInput.value = '' }
-function openDeliver(order)     { deliverModal.value = { order }; deliverName.value = auth.user?.name ?? '' }
+function openDeliver(order)     { deliverModal.value = { order }; loadAgents() }
 function openReturn(order)      { returnModal.value = { order }; returnReason.value = '' }
 function openIncident()         { incidentOpen.value = true; loadAgents() }
 
@@ -553,13 +667,13 @@ async function handlePrint(order) {
         <div class="flex items-center gap-1.5 flex-wrap">
 
           <button
-            :disabled="store.loading"
-            @click="store.fetchAlmacen()"
+            :disabled="store.loading || deliveredLoading"
+            @click="refreshAll()"
             class="btn btn-sm gap-1"
             style="background-color:#FFA000;color:#fff;border:none;"
             title="Actualizar datos"
           >
-            <span v-if="store.loading" class="loading loading-spinner loading-xs"></span>
+            <span v-if="store.loading || deliveredLoading" class="loading loading-spinner loading-xs"></span>
             <span v-else>🔄</span>
             <span class="hidden md:inline">Actualizar</span>
           </button>
@@ -703,7 +817,33 @@ async function handlePrint(order) {
       </div>
 
       <div v-else-if="activeStatus === 'entregado'">
-        <h4 style="margin-bottom:12px;font-weight:bold;font-size:1rem;">Entregados — Hoy</h4>
+        <div class="flex flex-wrap items-end gap-3 mb-3">
+          <h4 style="font-weight:bold;font-size:1rem;margin:0;">Entregados — {{ deliveredRangeLabel }}</h4>
+          <div class="flex gap-1">
+            <button v-for="r in DELIVERED_RANGES" :key="r.key"
+                    class="btn btn-xs"
+                    :class="deliveredRange === r.key ? 'btn-neutral' : ''"
+                    @click="setDeliveredRange(r.key)">
+              {{ r.label }}
+            </button>
+          </div>
+          <div class="flex gap-2 items-end">
+            <div class="flex flex-col gap-0.5">
+              <label class="text-[10px] text-base-content/50 leading-none">Desde</label>
+              <input type="date" v-model="deliveredFrom" :max="deliveredTo"
+                     class="input input-bordered input-xs w-36" @change="onDeliveredDateChange" />
+            </div>
+            <div class="flex flex-col gap-0.5">
+              <label class="text-[10px] text-base-content/50 leading-none">Hasta</label>
+              <input type="date" v-model="deliveredTo" :min="deliveredFrom"
+                     class="input input-bordered input-xs w-36" @change="onDeliveredDateChange" />
+            </div>
+          </div>
+          <span v-if="deliveredLoading" class="loading loading-spinner loading-xs"></span>
+        </div>
+        <div v-if="deliveredError" role="alert" class="alert alert-error mb-3 text-sm">
+          <span>{{ deliveredError }}</span>
+        </div>
         <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:15px;">
           <div v-for="order in visibleOrders" :key="order.id"
                style="border-left:6px solid #4CAF50;border-radius:10px;padding:1rem;background-color:#E8F5E9;font-size:0.9rem;box-shadow:0 2px 6px rgba(0,0,0,0.1);min-height:210px;">
@@ -721,7 +861,7 @@ async function handlePrint(order) {
             <p style="margin:4px 0;">✔️ <strong>Recibido por:</strong> {{ order.delivered_by_name || 'No disponible' }}</p>
             <p style="margin:4px 0;">🕒 <strong>Entregado el:</strong> {{ fmtFecha(order.delivered_at) }}</p>
           </div>
-          <p v-if="visibleOrders.length === 0" style="color:#888;font-style:italic;">Sin entregados hoy.</p>
+          <p v-if="visibleOrders.length === 0 && !deliveredLoading" style="color:#888;font-style:italic;">Sin entregados en este rango.</p>
         </div>
       </div>
 
@@ -795,24 +935,18 @@ async function handlePrint(order) {
       </label>
     </ConfirmModal>
 
-    <!-- Modal: Entregado -->
-    <ConfirmModal
+    <!-- Modal: Entregado (chofer o paquetería) -->
+    <AgentPickerModal
       :open="!!deliverModal" :order="deliverModal?.order"
-      title="Confirmar entrega" subtitle="El pedido quedará como entregado"
-      icon="✅" confirm-icon="✅" confirm-label="Confirmar entrega"
+      title="Seleccionar chofer o paquetería" icon="✅"
       gradient="linear-gradient(135deg,#388E3C,#1B5E20)"
-      info-bg="#F1F8F7" info-border="#C8E6C9" info-accent="#388E3C"
-      :show-carrier="false"
-      :loading="!!store.actionLoading"
+      highlight-bg="#E8F5E9" highlight-color="#388E3C"
+      confirm-label="Confirmar entrega"
+      :agents="deliverOptions" :agents-loading="agentsLoading"
+      :action-loading="!!store.actionLoading"
       @close="deliverModal = null"
       @confirm="confirmDeliver"
-    >
-      <label style="display:block;">
-        <span style="font-size:0.8rem;color:#555;font-weight:600;display:block;margin-bottom:4px;">Entregado por</span>
-        <input v-model="deliverName" type="text" placeholder="Nombre del responsable"
-               class="input input-bordered input-sm w-full" />
-      </label>
-    </ConfirmModal>
+    />
 
     <!-- Modal: Regresar al asesor -->
     <ConfirmModal
@@ -843,7 +977,6 @@ async function handlePrint(order) {
     <IncidentModal
       :open="incidentOpen"
       :orders="store.orders"
-      :agents="warehouseAgents" :agents-loading="agentsLoading"
       :user="auth.user"
       @close="incidentOpen = false"
       @saved="showToast('success', 'Incidencia registrada')"
