@@ -15,12 +15,13 @@ const props = defineProps({
   readOnly:      { type: Boolean, default: false },
   stalled:      { type: Boolean, default: false },
   stalledHours: { type: Number,  default: 4 },
+  esDomicilio:  { type: Boolean, default: false },
 })
 
 defineEmits([
   'assign-surtidor', 'mark-surtido',
   'assign-despachador', 'assign-empacador',
-  'enviar', 'deliver', 'open-guia', 'return', 'print',
+  'enviar', 'deliver', 'open-guia', 'return', 'print',  'label'
 ])
 
 const invoiceSchedule = computed(() => getInvoiceScheduleInfo(props.order))
@@ -87,12 +88,12 @@ function erpGroups(order) {
       👷 {{ order.surtidor_name || order.assigned_to_name }}
     </div>
 
-    <!-- Despachador -->
+   
     <div v-if="bucket === 'surtido'" class="mt-1.5 flex items-center gap-2 text-base-content">
       <span><b>Despachador:</b> {{ order.despachador_name || order.dispatcher_name || 'No asignado' }}</span>
     </div>
 
-    <!-- Empacado por -->
+
     <p v-if="bucket === 'empacando' || bucket === 'enviado'" class="my-1 text-base-content">
       <b>Empacado por:</b> {{ order.packed_by_name || 'Sin agente' }}
     </p>
@@ -142,7 +143,7 @@ function erpGroups(order) {
         📦 Empacar
       </button>
 
-      <button v-if="!readOnly && bucket === 'empacando'"
+      <button v-if="!readOnly && bucket === 'empacando' && !esDomicilio"
               :disabled="actionLoading"
               @click="$emit('enviar', order)"
               class="btn btn-sm border-none text-white"
@@ -151,7 +152,40 @@ function erpGroups(order) {
         🚚 Enviar
       </button>
 
-      <button v-if="!readOnly && bucket === 'enviado'"
+      <button
+        v-if="!readOnly"
+        @click="$emit('label', order)"
+        class="btn btn-sm gap-1"
+        style="background-color:#455A64;color:#fff;border:none;"
+        title="Imprimir etiqueta"
+      >
+        🏷️ <span class="hidden md:inline">Etiqueta</span>
+      </button>
+      <template v-if="bucket === 'empacando' && esDomicilio">
+        <span
+          v-if="order.ultima_milla?.assigned"
+          class="inline-flex items-center gap-1 mt-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold"
+          style="background:#E8F5E9;color:#1B5E20;border:1px solid #A5D6A7;"
+          :title="`Ruta ${order.ultima_milla.route_code}`"
+        >
+          Asignado
+          <span v-if="order.ultima_milla.status_label" style="opacity:.75;">
+            — {{ order.ultima_milla.status_label }}
+          </span>
+          <span v-if="order.ultima_milla.driver_name" style="opacity:.75;">
+            ({{ order.ultima_milla.driver_name }})
+          </span>
+        </span>
+        <span
+          v-else
+          class="inline-flex items-center gap-1 mt-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold"
+          style="background:#FFF3E0;color:#E65100;border:1px solid #FFCC80;"
+        >
+          ⏳ Por asignar, en última milla
+        </span>
+      </template>
+
+      <button v-if="!readOnly && bucket === 'enviado' && !esDomicilio"
               :disabled="actionLoading"
               @click="$emit('deliver', order)"
               class="btn btn-sm border-none text-white"
@@ -159,12 +193,18 @@ function erpGroups(order) {
         <span v-if="actionLoading" class="loading loading-spinner loading-xs"></span>
         ✅ Entregado
       </button>
+      <span v-if="bucket === 'enviado' && esDomicilio"
+            class="badge badge-info badge-sm">
+        🚚 En camino (Última Milla)
+      </span>
 
-      <button @click="$emit('print', order)"
-              class="btn btn-sm border-none text-white"
-              style="background-color:#1976d2;">
-        🖨️ Imprimir
-      </button>
+<button
+  v-if="!readOnly && (bucket === 'facturado' || bucket === 'asignar-surtidor')"
+  @click="$emit('print', order)"
+  class="btn btn-sm border-none text-white"
+  style="background-color:#1976d2;">
+  🖨️ Imprimir
+</button>
 
       <button @click="$emit('open-guia', order)"
               class="btn btn-sm border-none text-white"
@@ -220,7 +260,7 @@ function erpGroups(order) {
   align-items: center;
 }
 
-/* Modo claro: forzamos colores legibles */
+
 html[data-theme='light'] .erp-badge {
   background: #E3F2FD;
   color: #0D47A1;
