@@ -47,33 +47,37 @@ async function handleLabel(order) {
   if (!item) { showToast('error', 'No se pudo obtener el detalle para la etiqueta'); return }
 
   const allDetails = item.all_order_details || []
-  const orderedIds = [item.erp_order_id, ...(item.erp_group_list || [])].filter(Boolean)
   const normId = (v) => String(v ?? '').trim().toLowerCase()
+
+  const groupList = (item.erp_group_list || []).filter(Boolean)
+  const mainId = item.erp_order_id
+  const isConsolidated =
+    groupList.length > 0 &&
+    !groupList.some(g => normId(g) === normId(mainId))
+
+  const orderedIds = isConsolidated
+    ? [mainId]
+    : [mainId, ...groupList].filter(Boolean)
+
+
+  const carrierRaw  = String(item.carrier ?? order.carrier ?? '').trim()
+  const esDomicilio = carrierRaw.toLowerCase() === 'domicilio'
+ 
 
   const labels = orderedIds.map(erpId => {
     const snap = allDetails.find(d => normId(d.erp_order_id) === normId(erpId))
-              || allDetails.find(d => normId(d.erp_order_id) === normId(item.erp_order_id))
+              || allDetails.find(d => normId(d.erp_order_id) === normId(mainId))
               || allDetails[0]
               || {}
 
     const rawDetails = Array.isArray(snap.order_detail) ? snap.order_detail : []
-    
 
-    
     const details = rawDetails.filter(d => !isServiceProduct({
       um:          d.um,
       price:       d.price,
       modelId:     d.modelId ?? d.model_id,
       productCode: d.productCode ?? d.product_code,
     }))
-    function piezasSinServicio(order) {
-    
-      const t = order.quantity_total_turno
-      if (typeof t === 'number' && t >= 0) return t
-      const t2 = order.quantity_total
-      if (typeof t2 === 'number' && t2 >= 0) return t2
-      return '—'
-    }
 
     setProductPacking(details.map(d => ({
       id:            d.productId ?? d.product_id ?? d.id,
@@ -107,11 +111,17 @@ async function handleLabel(order) {
     const totalBolsas = sueltas > 0 ? 1 : 0
     const piezasPorBolsa = sueltas > 0 ? [sueltas] : []
 
+   
+    const destino = esDomicilio
+      ? (snap.order_address || item.order_address || '—')
+      : (carrierRaw || '—')
+    
     return {
       pedido:       erpId,
-      fecha:        fmtFechaCorta(item.created_at || order.created_at),
+      fecha:        fmtFechaCorta(Date.now()),  
       cliente:      item.customer_name || order.customer_name || '—',
-      destino:      snap.order_address || item.order_address || '—',
+      destino,
+      carrier:      carrierRaw,
       piezas,
       piezasTotal:  totalPiezas,
       cajas:        totalCajas > 0 ? totalCajas : '—',
@@ -128,6 +138,15 @@ async function handleLabel(order) {
 
   await iframeReady
   await printLabelRef.value.printPrepared({ labels })
+}
+
+// Piezas del turno sin servicios (las usa la pestaña Entregado).
+function piezasSinServicio(order) {
+  const t = order.quantity_total_turno
+  if (typeof t === 'number' && t >= 0) return t
+  const t2 = order.quantity_total
+  if (typeof t2 === 'number' && t2 >= 0) return t2
+  return '—'
 }
 
 function fmtFechaCorta(ts) {
@@ -462,7 +481,6 @@ async function confirmGuia(raw) {
   else showToast('error', res.message)
 }
 
-
 function openSurtidor(order)    { surtidorModal.value    = { order }; loadAgents() }
 function openDespachador(order) { despachadorModal.value = { order }; loadAgents() }
 function openEmpacador(order)   { empacadorModal.value   = { order }; loadAgents() }
@@ -471,7 +489,7 @@ function openDeliver(order)     { deliverModal.value = { order }; deliverName.va
 function openReturn(order)      { returnModal.value = { order }; returnReason.value = '' }
 function openIncident()         { incidentOpen.value = true; loadAgents() }
 
-// ── Imprimir ───────────────────────────────────────────────────────────
+
 function buildPrintOrders(item, turn) {
   const allDetails = item.all_order_details || []
   const orderedIds = [item.erp_order_id, ...(item.erp_group_list || [])]
@@ -521,7 +539,6 @@ async function handlePrint(order) {
         </span>
       </div>
 
-
       <div class="flex-1 flex justify-center min-w-[180px] order-3 lg:order-2 w-full lg:w-auto">
         <input
           v-model="searchText"
@@ -531,7 +548,6 @@ async function handlePrint(order) {
         />
       </div>
 
-     
       <div class="flex items-center gap-2 flex-shrink-0 order-2 lg:order-3 ml-auto lg:ml-0">
 
         <div class="flex items-center gap-1.5 flex-wrap">
@@ -569,7 +585,6 @@ async function handlePrint(order) {
             ⚠️ <span class="hidden md:inline">Registrar incidencia</span>
           </button>
 
-          
           <button
             @click="toggleTheme"
             class="btn btn-sm btn-ghost"
@@ -581,7 +596,6 @@ async function handlePrint(order) {
           </button>
         </div>
 
-       
         <div class="dropdown dropdown-end">
           <div tabindex="0" role="button" class="avatar placeholder cursor-pointer">
             <div class="bg-primary text-primary-content rounded-full w-9">
@@ -598,7 +612,6 @@ async function handlePrint(order) {
 
     <div class="p-4">
 
-      
       <div
         v-if="stalledCount > 0"
         role="alert"
@@ -654,7 +667,6 @@ async function handlePrint(order) {
              style="background:#f0f0f0;border-radius:8px;height:250px;"></div>
       </div>
 
-    
       <div v-else-if="activeStatus && activeStatus !== 'entregado'"
            style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:20px;">
         <OrderCard
@@ -690,7 +702,6 @@ async function handlePrint(order) {
         </div>
       </div>
 
-      
       <div v-else-if="activeStatus === 'entregado'">
         <h4 style="margin-bottom:12px;font-weight:bold;font-size:1rem;">Entregados — Hoy</h4>
         <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:15px;">
@@ -706,7 +717,7 @@ async function handlePrint(order) {
               <strong>Comentario:</strong><div class="comment-text">{{ order.advisor_comment }}</div>
             </div>
             <p style="margin:4px 0;">📦 <strong>Empacado por:</strong> {{ order.packed_by_name || 'No disponible' }}</p>
-            <p style="margin:4px 0;">✔️ <strong>Entregado por:</strong> {{order.ultima_milla.driver_name || 'No disponible' }}</p>
+            <p style="margin:4px 0;">✔️ <strong>Entregado por:</strong> {{ order.ultima_milla?.driver_name || 'No disponible' }}</p>
             <p style="margin:4px 0;">✔️ <strong>Recibido por:</strong> {{ order.delivered_by_name || 'No disponible' }}</p>
             <p style="margin:4px 0;">🕒 <strong>Entregado el:</strong> {{ fmtFecha(order.delivered_at) }}</p>
           </div>
@@ -720,14 +731,13 @@ async function handlePrint(order) {
 
     </div>
 
-    <!-- Toast -->
+    
     <div class="toast toast-end z-50" v-if="toast">
       <div class="alert text-sm" :class="toast.type === 'error' ? 'alert-error' : 'alert-success'">
         <span>{{ toast.message }}</span>
       </div>
     </div>
 
-   
     <AgentPickerModal
       :open="!!surtidorModal" :order="surtidorModal?.order"
       title="Asignar Surtidor" icon="👷"
@@ -823,7 +833,6 @@ async function handlePrint(order) {
       </label>
     </ConfirmModal>
 
-   
     <GuiaModal
       :open="!!guiaModal" :order="guiaModal?.order"
       :action-loading="!!store.actionLoading"
@@ -831,7 +840,6 @@ async function handlePrint(order) {
       @confirm="confirmGuia"
     />
 
-    
     <IncidentModal
       :open="incidentOpen"
       :orders="store.orders"

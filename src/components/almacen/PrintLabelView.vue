@@ -4,10 +4,6 @@ import { ref } from 'vue'
 const labelRef = ref(null)
 let pendingIframe = null
 
-/**
- * Crea el iframe de impresión de forma SÍNCRONA (llamar dentro del click).
- * Devuelve una promesa que resuelve cuando el iframe está listo.
- */
 function prepare() {
   if (pendingIframe) {
     pendingIframe.remove()
@@ -26,14 +22,10 @@ function prepare() {
   pendingIframe = iframe
   return new Promise(resolve => {
     iframe.addEventListener('load', () => resolve(iframe), { once: true })
-    // red de seguridad
     setTimeout(() => resolve(iframe), 500)
   })
 }
 
-/**
- * Imprime en el iframe previamente preparado.
- */
 async function printPrepared({ labels }) {
   console.log('[PrintLabel] printPrepared llamado con', labels?.length, 'labels')
   if (!labels?.length) return
@@ -52,7 +44,6 @@ async function printPrepared({ labels }) {
   doc.write(html)
   doc.close()
 
- 
   await new Promise(r => setTimeout(r, 80))
 
   try {
@@ -71,9 +62,7 @@ async function printPrepared({ labels }) {
   }, 60_000)
 }
 
-/**
- * API antigua: prepare + print en una sola llamada (menos fiable con awaits).
- */
+
 async function print({ labels }) {
   console.log('[PrintLabel] print() llamado con', labels?.length, 'labels')
   await prepare()
@@ -88,7 +77,7 @@ function buildHtml(labels) {
     const totalBolsas = Number(l.bolsas) || 0
     const totalPiezas = Number(l.piezasTotal) || Number(l.piezas) || 0
 
-    // ── Cajas ────────────────────────────────────────────────────────
+
     const piezasPorCaja = Array.isArray(l.piezasPorCaja) ? l.piezasPorCaja : []
 
     if (totalCajas > 0) {
@@ -114,7 +103,6 @@ function buildHtml(labels) {
       }
     }
 
-    // ── Bolsas ───────────────────────────────────────────────────────
     const piezasPorBolsa = Array.isArray(l.piezasPorBolsa)
       ? l.piezasPorBolsa
       : (totalBolsas > 0 ? [Number(l.piezasBolsa) || 0] : [])
@@ -160,6 +148,11 @@ function buildHtml(labels) {
     const etiquetaCantidad = esBolsa ? 'BOLSA:' : 'CAJAS:'
     const piezasMostrar    = l.piezasMostrar ?? l.piezas ?? '—'
 
+
+    const esDomicilio     = String(l.carrier ?? '').trim().toLowerCase() === 'domicilio'
+    const etiquetaDestino = esDomicilio ? 'DESTINO:' : 'PAQUETERÍA:'
+   
+
     const pageBreak = idx < expanded.length - 1 ? ' page-break' : ''
 
     return `
@@ -176,7 +169,7 @@ function buildHtml(labels) {
         <span class="v">${esc(l.cliente)}</span>
       </div>
       <div class="row col">
-        <span class="k">DESTINO:</span>
+        <span class="k">${etiquetaDestino}</span>
         <span class="v">${esc(l.destino)}</span>
       </div>
 
