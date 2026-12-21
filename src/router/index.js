@@ -1,7 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { getWarehouseManagerScope } from '@/utils/warehouseManagerScope'
-import { isModuleAllowedForDept } from '@/utils/departmentModules'
+import { isModuleAllowedForUser } from '@/utils/departmentModules'
 
 const DEPT_ROUTES = {
   '004': 'selector',
@@ -24,9 +24,8 @@ function guardModuleRoute(routeName) {
   return () => {
     if (!sessionStorage.getItem(SESSION_KEY)) return { name: 'selector' }
 
-    const auth   = useAuthStore()
-    const deptId = String(auth.user?.departmentId ?? auth.user?.department_id ?? '').trim()
-    if (!isModuleAllowedForDept(deptId, routeName)) return { name: 'selector' }
+    const auth = useAuthStore()
+    if (!isModuleAllowedForUser(auth.user, routeName)) return { name: 'selector' }
   }
 }
 
@@ -101,6 +100,27 @@ const router = createRouter({
       beforeEnter: guardModuleRoute('reporte-maestro'),
     },
     {
+      path: '/tablero-almacen',
+      name: 'tablero-almacen',
+      component: () => import('@/views/WarehouseDashboardView.vue'),
+      meta: { requiresAuth: true },
+      beforeEnter: guardModuleRoute('tablero-almacen'),
+    },
+    {
+      path: '/bono-productividad',
+      name: 'bono-productividad',
+      component: () => import('@/views/ProductivityBonusView.vue'),
+      meta: { requiresAuth: true },
+      beforeEnter: guardModuleRoute('bono-productividad'),
+    },
+    {
+      path: '/incidencias-clientes',
+      name: 'incidencias-clientes',
+      component: () => import('@/views/CustomerIncidentsView.vue'),
+      meta: { requiresAuth: true },
+      beforeEnter: guardModuleRoute('incidencias-clientes'),
+    },
+    {
       path: '/indicadores-reporte',
       name: 'indicadores-reporte',
       component: () => import('@/views/IndicadoresRepView.vue'),
@@ -127,6 +147,27 @@ const router = createRouter({
       component: () => import('@/views/ScreenVideosView.vue'),
       meta: { requiresAuth: true },
       beforeEnter: guardModuleRoute('videos-pantallas'),
+    },
+    {
+      path: '/pantalla-comedor',
+      name: 'pantalla-comedor',
+      component: () => import('@/views/LoungeScreenView.vue'),
+      meta: { requiresAuth: true },
+      beforeEnter: guardModuleRoute('pantalla-comedor'),
+    },
+    {
+      path: '/dias-no-laborables',
+      name: 'dias-no-laborables',
+      component: () => import('@/views/BusinessCalendarView.vue'),
+      meta: { requiresAuth: true },
+      beforeEnter: guardModuleRoute('dias-no-laborables'),
+    },
+    {
+      path: '/devoluciones-tienda',
+      name: 'devoluciones-tienda',
+      component: () => import('@/views/StoreReturnsView.vue'),
+      meta: { requiresAuth: true },
+      beforeEnter: guardModuleRoute('devoluciones-tienda'),
     },
     {
       path: '/agentes-almacen',

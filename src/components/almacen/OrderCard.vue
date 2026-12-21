@@ -1,18 +1,21 @@
-  <script setup>
- defineProps({
-  order:          { type: Object,  required: true },
-  bucket:         { type: String,  required: true },
-  badgeColor:     { type: String,  default: '#00897B' },
-  badgeTextColor: { type: String,  default: '#fff'    },
-  pendiente:      { type: Boolean, default: false },
-  turno:          { type: [Number, String], default: '—' },
-  elapsed:        { type: String,  default: '—' },
-  actionLoading:  { type: Boolean, default: false },
-  guiaLabel:      { type: String,  default: 'Guía'   },
-  readOnly:       { type: Boolean, default: false },
-  stalled:        { type: Boolean, default: false },
-  stalledHours:   { type: Number,  default: 4 },
-  esDomicilio:    { type: Boolean, default: false }, 
+<script setup>
+import { computed } from 'vue'
+import { getInvoiceScheduleInfo } from '@/utils/facturaHorario'
+
+const props = defineProps({
+  order:         { type: Object,  required: true },
+  bucket:        { type: String,  required: true },
+  badgeColor:    { type: String,  default: '#00897B' },
+  badgeTextColor:{ type: String,  default: '#fff'    },
+  pendiente:     { type: Boolean, default: false },
+  turno:         { type: [Number, String], default: '—' },
+  elapsed:       { type: String,  default: '—' },
+  actionLoading: { type: Boolean, default: false },
+  guiaLabel:     { type: String,  default: 'Guía'   },
+  readOnly:      { type: Boolean, default: false },
+  stalled:      { type: Boolean, default: false },
+  stalledHours: { type: Number,  default: 4 },
+  esDomicilio:  { type: Boolean, default: false },
 })
 
 defineEmits([
@@ -20,6 +23,8 @@ defineEmits([
   'assign-despachador', 'assign-empacador',
   'enviar', 'deliver', 'open-guia', 'return', 'print',  'label'
 ])
+
+const invoiceSchedule = computed(() => getInvoiceScheduleInfo(props.order))
 
 function erpGroups(order) {
   if (Array.isArray(order.erp_group_list) && order.erp_group_list.length) return order.erp_group_list
@@ -66,7 +71,18 @@ function erpGroups(order) {
     <p class="my-1 text-base-content"><b>Paquetería:</b> {{ order.carrier || '—' }}</p>
     <p class="my-1 text-base-content">📦 <b>Piezas:</b> {{ order.quantity_total || '—' }}</p>
 
-   
+    <!-- Facturado dentro / fuera del horario de corte -->
+    <div v-if="invoiceSchedule"
+         :class="['factura-badge', invoiceSchedule.outsideSchedule ? 'factura-badge-warning' : 'factura-badge-success']"
+         :title="`Facturado a las ${invoiceSchedule.timeText} (límite ${invoiceSchedule.cutoffText} — ${invoiceSchedule.scope})`">
+      <span aria-hidden="true">🕒</span>
+      <span>
+        {{ invoiceSchedule.outsideSchedule ? 'Factura fuera de horario' : 'Facturado en horario' }}
+        — {{ invoiceSchedule.scope }}: {{ invoiceSchedule.timeText }}
+      </span>
+    </div>
+
+    <!-- Surtidor badge (no se muestra en facturado) -->
     <div v-if="bucket !== 'facturado' && (order.surtidor_name || order.assigned_to_name)"
          class="mt-1.5 inline-block bg-success/15 text-success rounded-xl px-2.5 py-0.5 text-xs font-semibold">
       👷 {{ order.surtidor_name || order.assigned_to_name }}
@@ -250,6 +266,10 @@ html[data-theme='light'] .erp-badge {
   color: #0D47A1;
   border-color: #90CAF9;
 }
+
+.factura-badge { display: flex; align-items: center; gap: 6px; margin-top: 4px; padding: 4px 8px; border-radius: 6px; font-size: 12px; font-weight: 600; }
+.factura-badge-warning { background: #FFEBEE; border: 1px solid #EF9A9A; color: #C62828; }
+.factura-badge-success { background: #E8F5E9; border: 1px solid #A5D6A7; color: #1B5E20; }
 
 .comment-box {
   margin-top: 8px;
