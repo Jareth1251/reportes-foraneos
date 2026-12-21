@@ -185,6 +185,17 @@ function erpGroups(order) {
         </span>
       </template>
 
+      <!-- Respaldo manual: si la entrega no quedó registrada en Última Milla -->
+      <button v-if="!readOnly && esDomicilio && (bucket === 'empacando' || bucket === 'enviado')"
+              :disabled="actionLoading"
+              @click="$emit('deliver', order)"
+              class="btn btn-sm border-none text-white"
+              style="background-color:#388e3c;"
+              title="Úsalo solo si la entrega no se registró en Última Milla">
+        <span v-if="actionLoading" class="loading loading-spinner loading-xs"></span>
+        ✅ Entregado (manual)
+      </button>
+
       <button v-if="!readOnly && bucket === 'enviado' && !esDomicilio"
               :disabled="actionLoading"
               @click="$emit('deliver', order)"
