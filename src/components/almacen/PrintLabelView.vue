@@ -164,15 +164,14 @@ function buildHtml(labels) {
 
       <div class="spacer"></div>
 
-      <div class="row col">
-        <span class="k">CLIENTE:</span>
-        <span class="v">${esc(l.cliente)}</span>
-      </div>
-      <div class="row col">
-        <span class="k">${etiquetaDestino}</span>
-        <span class="v">${esc(l.destino)}</span>
-      </div>
-
+        <div class="row col">
+          <span class="k" style="font-size: 22px;">CLIENTE:</span>
+          <span class="v" style="font-size: 22px;">${esc(l.cliente)}</span>
+        </div>
+        <div class="row col">
+          <span class="k" style="font-size: 22px;">${etiquetaDestino}</span>
+          <span class="v" style="font-size: 22px;">${esc(l.destino)}</span>
+        </div>
       <div class="spacer"></div>
 
       <div class="row split">
