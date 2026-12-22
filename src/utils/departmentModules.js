@@ -23,39 +23,53 @@ export const MODULE_DEFS = {
   'agentes-almacen':        { key: 'agentes-almacen',        icon: '👤', label: 'Agentes de Almacén',         desc: 'Alta, edición y baja de agentes que surten y despachan pedidos foráneos.',                color: '#455A64', bg: '#ECEFF1', border: '#B0BEC5' },
 }
 
-const ALL_REPORTS = ['foraneos-reporte', 'checkin-reporte', 'pedidos-pagina-reporte', 'indicadores-reporte']
+// Reportes operativos: los ve cualquier departamento con módulos.
+const OPERATIONAL_REPORTS = ['foraneos-reporte', 'checkin-reporte', 'pedidos-pagina-reporte']
 
+// Indicadores (ventas por vendedor, presupuesto, potencial) e Inventario (Conteo
+// vs QAD) son sensibles: no van a los departamentos operativos (almacén 007,
+// cajas 004). Conteo en almacén solo para sus encargados (AGENT_EXTRA_MODULE_KEYS).
 // agentes-almacen queda fuera de esta tabla a propósito: se rige por
 // warehouseManagerScope (login), no por departamento — así lo autoriza el
 // backend (WarehouseAgentController::MANAGER_SCOPES).
 const DEPT_MODULE_KEYS = {
-  '001': ['foraneos', 'almacen', ...ALL_REPORTS, 'incidencias-clientes', 'cajeras-sucursal', 'inventario-conteo', 'videos-pantallas', 'pantalla-comedor'],
-  '002': ['foraneos', 'almacen', ...ALL_REPORTS, 'incidencias-clientes', 'cajeras-sucursal', 'inventario-conteo', 'videos-pantallas', 'pantalla-comedor', 'dias-no-laborables'],
-  '003': [...ALL_REPORTS, 'inventario-conteo'],
-  '004': ['cajas', ...ALL_REPORTS, 'inventario-conteo'],
-  '005': [...ALL_REPORTS, 'inventario-conteo'],
-  '006': [...ALL_REPORTS, 'inventario-conteo'],
-  '007': ['almacen', ...ALL_REPORTS, 'inventario-conteo', 'reporte-maestro', 'tablero-almacen', 'devoluciones-tienda', 'incidencias-clientes'],
+  '001': ['foraneos', 'almacen', ...OPERATIONAL_REPORTS, 'indicadores-reporte', 'incidencias-clientes', 'cajeras-sucursal', 'inventario-conteo', 'videos-pantallas', 'pantalla-comedor'],
+  '002': ['foraneos', 'almacen', ...OPERATIONAL_REPORTS, 'indicadores-reporte', 'incidencias-clientes', 'cajeras-sucursal', 'inventario-conteo', 'videos-pantallas', 'pantalla-comedor', 'dias-no-laborables'],
+  '003': [...OPERATIONAL_REPORTS, 'indicadores-reporte'],
+  '004': ['cajas', ...OPERATIONAL_REPORTS],
+  '005': [...OPERATIONAL_REPORTS, 'indicadores-reporte'],
+  '006': [...OPERATIONAL_REPORTS, 'indicadores-reporte'],
+  '007': ['almacen', ...OPERATIONAL_REPORTS, 'reporte-maestro', 'tablero-almacen', 'devoluciones-tienda', 'incidencias-clientes'],
   '008': ['videos-pantallas', 'pantalla-comedor'],
 }
-
-const DEFAULT_MODULE_KEYS = ['foraneos', ...ALL_REPORTS]
 
 // Excepciones por usuario (campo `agent`): pisan la tabla de su departamento.
 // dprado es de telemarketing pero está en el depto 008; conserva los reportes
 // que veía antes de que 008 tuviera módulos propios.
 // gleija (cajera 004) además revisa el Bono de Productividad.
 const AGENT_MODULE_KEYS = {
-  'dprado': DEFAULT_MODULE_KEYS,
+  'dprado': ['foraneos', ...OPERATIONAL_REPORTS, 'indicadores-reporte'],
   'gleija': [...DEPT_MODULE_KEYS['004'], 'bono-productividad'],
 }
 
+// Módulos que se suman a los de su departamento: encargados de almacén con Conteo.
+const AGENT_EXTRA_MODULE_KEYS = {
+  'jdomingu': ['inventario-conteo'],
+  'esanchez': ['inventario-conteo'],
+}
+
+function normalizeDepartment(user) {
+  const dept = String(user?.departmentId ?? user?.department_id ?? '').trim()
+  return /^\d+$/.test(dept) ? dept.padStart(3, '0') : dept
+}
+
+// Un departamento que no está en la tabla no ve ningún módulo (antes veía
+// Foráneos y todos los reportes por omisión).
 export function getModuleKeysForUser(user) {
   const agent = String(user?.agent ?? '').trim().toLowerCase()
-  if (AGENT_MODULE_KEYS[agent]) return AGENT_MODULE_KEYS[agent]
-
-  const deptId = String(user?.departmentId ?? user?.department_id ?? '').trim()
-  return DEPT_MODULE_KEYS[deptId] ?? DEFAULT_MODULE_KEYS
+  const base = AGENT_MODULE_KEYS[agent] ?? DEPT_MODULE_KEYS[normalizeDepartment(user)] ?? []
+  const extra = (AGENT_EXTRA_MODULE_KEYS[agent] ?? []).filter(k => !base.includes(k))
+  return [...base, ...extra]
 }
 
 export function isModuleAllowedForUser(user, key) {

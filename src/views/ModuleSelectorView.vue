@@ -57,6 +57,10 @@ function goTo(key) {
       </button>
     </div>
 
+    <p v-if="!MODULES.length" class="text-sm text-base-content/60 text-center">
+      Tu usuario no tiene módulos asignados. Pide acceso a sistemas.
+    </p>
+
 <button 
   class="btn btn-sm mt-10" 
   :style="{ backgroundColor: buttonColor, color: '#3b82f6', textColor }" 
