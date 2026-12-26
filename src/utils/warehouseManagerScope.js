@@ -7,6 +7,7 @@ const WAREHOUSE_MANAGER_SCOPES = {
   esanchez: { login: 'esanchez', site: '3000', siteLabel: '3000 (MTY)' },
   jarethc:  { login: 'jarethc',  site: '3000', siteLabel: '3000 (MTY)' },
   omartine: { login: 'omartine', site: '3100', siteLabel: '3100 (CDMX)' },
+  jcenicer: { login: 'jcenicer', site: '3100', siteLabel: '3100 (CDMX)' },
 }
 
 export function getWarehouseManagerScope(user) {
